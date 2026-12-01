@@ -642,6 +642,9 @@ function renderCampoHtml(f, value, editavel) {
       return `<option value="${escapeHtml(val)}" ${sel}>${escapeHtml(label)}</option>`;
     }).join('');
     control = `<select data-key="${f.key}" ${disabledAttr}>${opts}</select>`;
+  } else if (f.type === 'clientes') {
+    // v162: lista de clientes (um ou mais), guardada como lista no cadastro
+    return `<div class="field ${fullClass}"><label>${escapeHtml(f.label)}</label>${fichaClientesHtml(f.key, Array.isArray(value) ? value : [], editavel, 'data-key')}</div>`;
   } else if (f.type === 'checkbox') {
     const checked = value ? 'checked' : '';
     control = `<div class="ficha-check-linha"><input type="checkbox" data-key="${f.key}" ${checked} ${disabledAttr} style="width:auto;"> <span>${escapeHtml(f.checkboxLabel || '')}</span></div>`;
@@ -655,9 +658,50 @@ function lerCamposModal(containerSelector) {
   const dados = {};
   document.querySelectorAll(`${containerSelector} [data-key]`).forEach((el) => {
     if (el.type === 'checkbox') dados[el.getAttribute('data-key')] = el.checked;
+    else if (el.dataset.lista === '1') dados[el.getAttribute('data-key')] = fichaListaLer(el);
     else dados[el.getAttribute('data-key')] = el.value;
   });
   return dados;
+}
+// v162: campo "Clientes que atende" (chips + campo com sugestões). O valor fica num input escondido, em JSON.
+function fichaListaLer(el) { try { const v = JSON.parse(el.value || '[]'); return Array.isArray(v) ? v.map((x) => String(x || '').trim().slice(0, 100)).filter(Boolean) : []; } catch (e) { return []; } }
+function fichaClientesSugestoes() {
+  const s = new Map();
+  const add = (n) => { const t = String(n || '').trim(); if (t && !s.has(lpcNorm(t))) s.set(lpcNorm(t), t); };
+  (typeof CLIENTES_FORN_DATA !== 'undefined' ? CLIENTES_FORN_DATA : []).filter((c) => c && c.tipoCadastro !== 'fornecedor').forEach((c) => { add(c.fantasia); add(c.nome || c.razaoSocial); });
+  (typeof CRM_CLIENTES_INDEP_DATA !== 'undefined' ? CRM_CLIENTES_INDEP_DATA : []).forEach((c) => add(c && c.nome));
+  return Array.from(s.values()).sort((a, b) => a.localeCompare(b));
+}
+function fichaClientesHtml(chave, lista, editavel, atributo) {
+  const uid = 'fcl-' + Math.random().toString(36).slice(2, 8);
+  const chips = lista.map((c, i) => `<span class="srv-tag">${escapeHtml(c)}${editavel ? ` <button type="button" aria-label="Remover ${escapeHtml(c)}" onclick="fichaClientesRemover('${uid}', ${i})">✕</button>` : ''}</span>`).join('');
+  return `<div class="ficha-clientes" id="${uid}">
+    <input type="hidden" ${atributo}="${escapeHtml(chave)}" data-lista="1" value="${escapeHtml(JSON.stringify(lista))}">
+    <div class="ficha-clientes-chips">${chips || '<span class="kb-vazio-mini">Nenhum cliente vinculado.</span>'}</div>
+    ${editavel ? `<div class="ficha-clientes-add"><input type="text" list="${uid}-dl" maxlength="100" placeholder="Nome do cliente" aria-label="Adicionar cliente" onkeydown="if(event.key==='Enter'){event.preventDefault(); fichaClientesAdicionar('${uid}');}"><button type="button" class="btn btn-small" onclick="fichaClientesAdicionar('${uid}')">Adicionar</button>
+      <datalist id="${uid}-dl">${fichaClientesSugestoes().map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist></div>
+      <p class="nivel-ajuda">As saídas lançadas para este funcionário no Financeiro vão para o cliente escolhido (com um cliente só, ele já vem marcado).</p>` : ''}
+  </div>`;
+}
+function fichaClientesAtualizar(uid, lista) {
+  const box = document.getElementById(uid); if (!box) return;
+  const h = box.querySelector('input[data-lista="1"]');
+  const attr = h.hasAttribute('data-key') ? 'data-key' : 'data-novo-key';
+  const novo = document.createElement('div'); novo.innerHTML = fichaClientesHtml(h.getAttribute(attr), lista, true, attr);
+  box.replaceWith(novo.firstElementChild);
+}
+function fichaClientesAdicionar(uid) {
+  const box = document.getElementById(uid); if (!box) return;
+  const inp = box.querySelector('.ficha-clientes-add input'); const nome = String(inp.value || '').trim().slice(0, 100);
+  const lista = fichaListaLer(box.querySelector('input[data-lista="1"]'));
+  if (!nome) return;
+  if (lista.some((c) => lpcNorm(c) === lpcNorm(nome))) { inp.value = ''; return; }
+  lista.push(nome); fichaClientesAtualizar(uid, lista);
+  const n = document.querySelector(`#${uid.replace(/[^a-z0-9-]/gi, '')} .ficha-clientes-add input`) || document.querySelector('.ficha-clientes-add input'); if (n) n.focus();
+}
+function fichaClientesRemover(uid, i) {
+  const box = document.getElementById(uid); if (!box) return;
+  const lista = fichaListaLer(box.querySelector('input[data-lista="1"]')); lista.splice(i, 1); fichaClientesAtualizar(uid, lista);
 }
 
 // ---------- Estado vazio de cadastros (ícone + texto + botão) ----------
@@ -6770,6 +6814,11 @@ function selecionarFaviconConfig(input) {
 // nesse sistema — nao é texto generico, cada entrada aqui aconteceu.
 
 const CFG_CHANGELOG = [
+  { data: '01/12/2026 · Lucro por cliente', itens: [
+    { titulo: 'Lucro do mês separado por cliente', badges: ['novo'], texto: 'No Painel, toque na caixa "Resultado do mês (Lucro)": aparece o lucro de cada cliente (o que ele pagou ou vai pagar no mês, menos as saídas ligadas a ele) e a linha "Despesas gerais da empresa" com o que não é de nenhum cliente. Tocando no cliente, aparecem as receitas (recebido / a receber) e as saídas (pago / a pagar). Só para Diretor e Financeiro.' },
+    { titulo: 'Funcionário ligado a clientes', badges: ['novo'], texto: 'Na ficha do funcionário (Cadastros → Funcionários) há o campo "Clientes que atende", com um ou mais clientes.' },
+    { titulo: 'Pagamento ou adiantamento de funcionário', badges: ['novo'], texto: 'Ao lançar uma despesa para um funcionário, escolha Pagamento ou Adiantamento e de qual cliente é a saída (com um cliente só, ele já vem marcado). O sistema mostra quanto já foi adiantado no mês, sem descontar nada sozinho. As caixas "Pagamentos" e "Adiantamentos" do Painel abrem a lista do mês.' },
+  ] },
   { data: '01/12/2026 · Ajuste no menu', itens: [
     { titulo: 'Investimentos fora do menu por enquanto', badges: ['melhoria'], texto: 'O módulo Investimentos (que só aparecia para empresas em que ele tinha sido ligado) saiu do sistema enquanto é desenvolvido à parte. Ele volta numa próxima versão. Nada mudou no ERP, no CRM nem nos seus dados.' },
   ] },
@@ -13427,6 +13476,8 @@ function escIniciar() {
   ESC_INICIADO = true;
   if (typeof CLIENTES_FORN_DATA_CARREGADO !== 'undefined' && !CLIENTES_FORN_DATA_CARREGADO) cloudWatch(CLIENTES_FORN_KEY, [], (d) => { CLIENTES_FORN_DATA = Array.isArray(d) ? d : []; CLIENTES_FORN_DATA_CARREGADO = true; });
 }
+// v162: campo "Clientes que atende" no formulário de novo funcionário
+function funcNovoClientesMontar() { const el = document.getElementById('func-novo-clientes'); if (el) el.innerHTML = `<label>Clientes que atende</label>${fichaClientesHtml('clientes', [], true, 'data-novo-key')}`; }
 function escFuncs() { return (CADASTROS_DATA['funcionario'] || []).filter((f) => f.status !== 'inativo'); }
 function escFunc(id) { return (CADASTROS_DATA['funcionario'] || []).find((f) => f.id === id); }
 function escClientes() { const l = (typeof CLIENTES_FORN_DATA !== 'undefined' ? CLIENTES_FORN_DATA : []).filter((c) => c.tipoCadastro !== 'fornecedor').map((c) => c.nome || c.razaoSocial).filter(Boolean); return Array.from(new Set(l)).sort((a, b) => a.localeCompare(b)); }
@@ -18832,6 +18883,7 @@ function finLancamentoDaRecorrencia(rec, mes) {
     id: 'rec_' + rec.id + '_' + mes, tipo: rec.tipo, descricao: rec.descricao, valor: rec.valor, status: 'pendente',
     vencimento: finDataDoMes(mes, rec.dia), categoriaId: rec.categoriaId || '', cliente: rec.cliente || '', fornecedor: rec.fornecedor || '',
     subtipo: rec.subtipo || (rec.tipo === 'pagar' ? 'pagamento' : ''), moeda: rec.moeda || 'BRL', recorrenciaId: rec.id, itens: rec.itens || [],
+    clienteSaida: rec.clienteSaida || '', funcionarioId: rec.funcionarioId || '',
     origem: Object.assign({ tipo: 'recorrencia' }, rec.origem || {}), modulo: rec.modulo || '',
   };
 }
@@ -19446,36 +19498,74 @@ function finSalvarBaixa(id) {
 function finAbrirEditar(id) {
   const l = FIN_LANC.find((x) => x.id === id);
   if (!l) return;
+  finGarantirCadastros();
+  // v162: estado da edição (para o bloco do funcionário e o cliente da saída)
+  FIN_ED = { id, quem: (l.tipo === 'receber' ? l.cliente : l.fornecedor) || '', descricao: l.descricao || '', valor: Number(l.valor) || 0, vencimento: l.vencimento || '', categoriaId: l.categoriaId || '', observacoes: l.observacoes || '',
+    saidaFunc: finTipoSaida(l) === 'adiantamento' ? 'adiantamento' : 'pagamento', clienteSaida: l.clienteSaida || '', _funcId: undefined };
+  const fu = l.tipo === 'pagar' ? finFuncionarioPorNome(FIN_ED.quem) : null;
+  if (fu) { FIN_ED._funcId = fu.id; if (!FIN_ED.clienteSaida) { const v = finClientesDoFuncionario(fu); FIN_ED.clienteSaida = l.funcionarioId ? '__geral' : (v.length === 1 ? v[0] : (v.length ? '' : '__geral')); } }
+  else if (!FIN_ED.clienteSaida) FIN_ED.clienteSaida = '';
+  finEdRender();
+  openModal('modal-srv');
+}
+let FIN_ED = null;
+function finEdLer() {
+  const e = FIN_ED; if (!e) return;
+  const g = (i) => document.getElementById(i);
+  if (g('fin-e-desc')) e.descricao = g('fin-e-desc').value;
+  if (g('fin-e-quem')) e.quem = g('fin-e-quem').value;
+  if (g('fin-e-valor')) e.valor = g('fin-e-valor').value;
+  if (g('fin-e-venc')) e.vencimento = g('fin-e-venc').value;
+  if (g('fin-e-cat')) e.categoriaId = g('fin-e-cat').value;
+  if (g('fin-e-obs')) e.observacoes = g('fin-e-obs').value;
+  if (g('fin-e-cliente-saida')) e.clienteSaida = g('fin-e-cliente-saida').value;
+}
+function finEdRender() {
+  const e = FIN_ED; if (!e) return;
+  const l = FIN_LANC.find((x) => x.id === e.id); if (!l) return;
+  if (document.getElementById('fin-e-desc')) finEdLer();
   const rec = l.tipo === 'receber';
+  const fu = !rec ? finFuncionarioPorNome(e.quem) : null;
+  if (!rec && fu && e._funcId !== fu.id) { e._funcId = fu.id; const v = finClientesDoFuncionario(fu); if (!v.some((c) => c === e.clienteSaida)) e.clienteSaida = v.length === 1 ? v[0] : (v.length ? '' : '__geral'); }
   const ov = srvGarantirModal();
   ov.innerHTML = `
     <div class="modal kb-modal" style="max-width:520px;" role="dialog" aria-modal="true">
-      <div class="modal-header"><h2>Editar ${rec ? 'conta a receber' : 'conta a pagar'}</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal()">✕</button></div>
-      <div class="field full"><label>Descrição</label><input type="text" id="fin-e-desc" maxlength="140" value="${escapeHtml(l.descricao)}"></div>
-      <div class="field full"><label>${rec ? 'Cliente' : 'Fornecedor'}</label><input type="text" id="fin-e-quem" maxlength="100" list="fin-lista-${rec ? 'clientes' : 'fornecedores'}" value="${escapeHtml(rec ? l.cliente : l.fornecedor)}">${finDatalistHtml(rec)}</div>
+      <div class="modal-header"><h2>Editar ${rec ? 'conta a receber' : 'conta a pagar'}</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal(); FIN_ED = null;">✕</button></div>
+      <div class="field full"><label>Descrição</label><input type="text" id="fin-e-desc" maxlength="140" value="${escapeHtml(e.descricao)}"></div>
+      <div class="field full"><label>${rec ? 'Cliente' : 'Fornecedor ou funcionário'}</label><input type="text" id="fin-e-quem" maxlength="100" list="fin-lista-${rec ? 'clientes' : 'fornecedores'}" value="${escapeHtml(e.quem)}" ${rec ? '' : 'onchange="finEdRender()"'}>${finDatalistHtml(rec)}
       <div class="kb-campos-2">
-        <div class="field"><label>Valor</label><input type="number" id="fin-e-valor" min="0" step="0.01" value="${Number(l.valor) || 0}"></div>
-        <div class="field"><label>Vencimento</label><input type="date" id="fin-e-venc" value="${escapeHtml(l.vencimento || '')}"></div>
+        <div class="field"><label>Valor</label><input type="number" id="fin-e-valor" min="0" step="0.01" value="${escapeHtml(String(e.valor))}"></div>
+        <div class="field"><label>Vencimento</label><input type="date" id="fin-e-venc" value="${escapeHtml(e.vencimento)}"></div>
       </div>
-      <div class="field full"><label>Categoria</label><select id="fin-e-cat"><option value="">Sem categoria</option>${finCategorias(l.tipo).map((c) => `<option value="${escapeHtml(c.id)}"${c.id === l.categoriaId ? ' selected' : ''}>${escapeHtml(c.nome)}</option>`).join('')}</select></div>
-      <div class="field full"><label>Observações</label><textarea id="fin-e-obs" rows="2" maxlength="500">${escapeHtml(l.observacoes || '')}</textarea></div>
-      <div class="cfg-modal-rodape"><span class="kb-espaco"></span><button type="button" class="btn" onclick="srvFecharModal()">Cancelar</button><button type="button" class="btn btn-primary" onclick="finSalvarEdicao('${escapeParaOnclick(id)}')">Salvar</button></div>
+      ${fu ? finBlocoFuncionarioHtml(fu, e, 'FIN_ED') : `<div class="field full"><label>Categoria</label><select id="fin-e-cat"><option value="">Sem categoria</option>${finCategorias(l.tipo).map((c) => `<option value="${escapeHtml(c.id)}"${c.id === e.categoriaId ? ' selected' : ''}>${escapeHtml(c.nome)}</option>`).join('')}</select></div>
+      ${rec ? '' : `<div class="field full"><label>Cliente desta saída (opcional)</label><input type="text" id="fin-e-cliente-saida" maxlength="100" list="fin-lista-clientes-saida" value="${escapeHtml(e.clienteSaida === '__geral' ? '' : e.clienteSaida)}" placeholder="Vazio = despesas gerais da empresa"><datalist id="fin-lista-clientes-saida">${finClientesDisponiveis().map(([n]) => `<option value="${escapeHtml(n)}">`).join('')}</datalist></div>`}`}
+      <div class="field full"><label>Observações</label><textarea id="fin-e-obs" rows="2" maxlength="500">${escapeHtml(e.observacoes)}</textarea></div>
+      <div class="cfg-modal-rodape"><span class="kb-espaco"></span><button type="button" class="btn" onclick="srvFecharModal(); FIN_ED = null;">Cancelar</button><button type="button" class="btn btn-primary" onclick="finSalvarEdicao('${escapeParaOnclick(e.id)}')">Salvar</button></div>
     </div>`;
-  openModal('modal-srv');
 }
 function finSalvarEdicao(id) {
   const l = FIN_LANC.find((x) => x.id === id);
   if (!l) return;
-  const desc = document.getElementById('fin-e-desc').value.trim();
-  const valor = Math.round((Number(document.getElementById('fin-e-valor').value) || 0) * 100) / 100;
-  const venc = document.getElementById('fin-e-venc').value;
+  if (FIN_ED) finEdLer();
+  const e = FIN_ED || {};
+  const desc = String(e.descricao || '').trim();
+  const valor = Math.round((Number(e.valor) || 0) * 100) / 100;
+  const venc = e.vencimento;
   if (!desc || valor <= 0 || !venc) { avisar('Preencha descrição, valor e vencimento.'); return; }
-  const quem = document.getElementById('fin-e-quem').value.trim().slice(0, 100);
-  const campos = { descricao: desc.slice(0, 140), valor, vencimento: venc, competencia: venc.slice(0, 7), categoriaId: document.getElementById('fin-e-cat').value, observacoes: document.getElementById('fin-e-obs').value.slice(0, 500) };
+  const quem = String(e.quem || '').trim().slice(0, 100);
+  const campos = { descricao: desc.slice(0, 140), valor, vencimento: venc, competencia: venc.slice(0, 7), categoriaId: e.categoriaId || '', observacoes: String(e.observacoes || '').slice(0, 500) };
   campos[l.tipo === 'receber' ? 'cliente' : 'fornecedor'] = quem;
+  if (l.tipo === 'pagar') {
+    const fu = finFuncionarioPorNome(quem);
+    if (fu) {
+      if (finClientesDoFuncionario(fu).length > 1 && !e.clienteSaida) { avisar('Escolha de qual cliente é esta saída (ou "Nenhum — despesas gerais").'); return; }
+      Object.assign(campos, finCamposFuncionario(e, fu));
+    } else campos.clienteSaida = e.clienteSaida && e.clienteSaida !== '__geral' ? String(e.clienteSaida).trim().slice(0, 100) : '';
+  }
   if (l.status === 'pago' && valor > (Number(l.valorPago) || 0)) Object.assign(campos, { status: 'parcial' });
   if ((l.status === 'parcial' || l.status === 'pago') && valor <= (Number(l.valorPago) || 0)) Object.assign(campos, { status: 'pago', valorPago: valor });
   finAtualizar(id, campos);
+  FIN_ED = null;
   srvFecharModal();
 }
 
@@ -19496,7 +19586,48 @@ function finFornecedoresDisponiveis() {
 }
 function finDatalistHtml(rec) {
   return rec ? `<datalist id="fin-lista-clientes">${finClientesDisponiveis().map(([n, b]) => `<option value="${escapeHtml(n)}">${b ? escapeHtml(b) : ''}</option>`).join('')}</datalist>`
-    : `<datalist id="fin-lista-fornecedores">${finFornecedoresDisponiveis().map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>`;
+    : `<datalist id="fin-lista-fornecedores">${finFuncionarios().map((fu) => `<option value="${escapeHtml(fu.nome)}">Funcionário</option>`).join('')}${finFornecedoresDisponiveis().filter((n) => !finFuncionarioPorNome(n)).map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>`;
+}
+// v162: funcionários da ficha (Cadastros → Funcionários) e os clientes ligados a cada um
+function finFuncionarios() { return (CADASTROS_DATA['funcionario'] || []).filter((fu) => fu && fu.nome && fu.status !== 'inativo'); }
+function finFuncionarioPorNome(nome) { const n = lpcNorm(nome); return n ? (CADASTROS_DATA['funcionario'] || []).find((fu) => fu && lpcNorm(fu.nome) === n) || null : null; }
+function finClientesDoFuncionario(fu) { return Array.isArray(fu && fu.clientes) ? fu.clientes.map((c) => String(c || '').trim()).filter(Boolean) : []; }
+// quanto já foi adiantado a esta pessoa no mês (só mostra; nada é descontado sozinho)
+function finAdiantadoNoMes(nome, mes) {
+  const n = lpcNorm(nome);
+  return Math.round(lpcLancamentosDoMes(FIN_LANC, mes).filter((l) => l.tipo === 'pagar' && finTipoSaida(l) === 'adiantamento' && lpcNorm(l.fornecedor) === n).reduce((a, l) => a + (Number(l.valor) || 0), 0) * 100) / 100;
+}
+// bloco "Saída de funcionário" do formulário (lançar e editar): tipo (pagamento/adiantamento) + cliente
+function finBlocoFuncionarioHtml(fu, estado, prefixo) {
+  const vinc = finClientesDoFuncionario(fu);
+  const mes = String(estado.vencimento || finHoje()).slice(0, 7);
+  const adiantado = finAdiantadoNoMes(fu.nome, mes);
+  const op = (v, t) => `<option value="${escapeHtml(v)}"${estado.clienteSaida === v ? ' selected' : ''}>${escapeHtml(t)}</option>`;
+  return `<div class="fin-caixa fin-func">
+    <label class="fin-caixa-tit">Saída de funcionário · ${escapeHtml(fu.nome)}</label>
+    <div class="fin-seg">${[['pagamento', 'Pagamento'], ['adiantamento', 'Adiantamento']].map(([v, t]) => `<button type="button" class="${estado.saidaFunc === v ? 'ativo' : ''}" aria-pressed="${estado.saidaFunc === v}" onclick="${prefixo}.saidaFunc = '${v}'; ${prefixo === 'FIN_FORM' ? 'finRenderForm()' : 'finEdRender()'};">${t}</button>`).join('')}</div>
+    <div class="field full"><label>Cliente desta saída</label>
+      <select id="${prefixo === 'FIN_FORM' ? 'fin-f-cliente-saida' : 'fin-e-cliente-saida'}" onchange="${prefixo}.clienteSaida = this.value">
+        ${vinc.length > 1 ? op('', 'Escolha o cliente…') : ''}${vinc.map((c) => op(c, c)).join('')}${op('__geral', 'Nenhum — despesas gerais da empresa')}
+      </select>
+      ${vinc.length ? '' : `<p class="nivel-ajuda">${escapeHtml(fu.nome)} não tem cliente vinculado na ficha: esta saída vai para "Despesas gerais". Vincule em Cadastros → Funcionários.</p>`}</div>
+    ${adiantado > 0 ? `<p class="kb-vazio-mini fin-func-adiantado">Já adiantado a ${escapeHtml(fu.nome)} em ${escapeHtml(lpcNomeMes(mes))}: <b>${formatMoney(adiantado)}</b>. Nada é descontado sozinho.</p>` : ''}
+  </div>`;
+}
+// escolhe o cliente padrão quando o funcionário muda: um cliente só → já vem escolhido
+function finAjustarFuncionario(estado, fu) {
+  const id = fu ? fu.id : '';
+  if (estado._funcId === id) return;
+  estado._funcId = id;
+  if (!fu) { estado.clienteSaida = ''; return; }
+  const v = finClientesDoFuncionario(fu);
+  estado.clienteSaida = v.length === 1 ? v[0] : (v.length ? '' : '__geral');
+  if (!estado.saidaFunc) estado.saidaFunc = 'pagamento';
+}
+// campos gravados na saída de funcionário (o cliente fica guardado no dia do lançamento)
+function finCamposFuncionario(estado, fu) {
+  const sub = estado.saidaFunc === 'adiantamento' ? 'adiantamento' : 'pagamento';
+  return { funcionarioId: fu.id, subtipo: sub, categoriaId: sub === 'adiantamento' ? 'fix-adiantamentos' : 'fix-pagamentos', clienteSaida: estado.clienteSaida && estado.clienteSaida !== '__geral' ? String(estado.clienteSaida).slice(0, 100) : '' };
 }
 
 // ---------- Categorias Financeiras ----------
@@ -19573,7 +19704,10 @@ function finGarantirCadastros() {
   const veCrm = finCompartilhado() || finModuloPagina() === 'crm';
   if (veErp && !CLIENTES_FORN_DATA_CARREGADO && typeof CLIENTES_FORN_KEY !== 'undefined') cloudWatch(CLIENTES_FORN_KEY, clientesFornSeed(), (d) => { if (!CLIENTES_FORN_DATA_CARREGADO) CLIENTES_FORN_DATA = Array.isArray(d) ? d : []; if (FIN_FORM) finRenderForm(); });
   if (veCrm && finModuloPagina() !== 'crm' && !CRM_CLIENTES_INDEP_DATA.length) cloudWatch('eagles_crm_clientes_v1', [], (d) => { CRM_CLIENTES_INDEP_DATA = Array.isArray(d) ? d : []; if (FIN_FORM) finRenderForm(); });
+  // v162: funcionários (para o tipo da saída e o cliente); a página de Funcionários já tem a própria leitura
+  if (veErp && !CADASTROS_DATA['funcionario'] && !FIN_FUNC_ESCUTANDO) { FIN_FUNC_ESCUTANDO = true; cloudWatch('eagles_funcionarios_v1', [], (d) => { CADASTROS_DATA['funcionario'] = Array.isArray(d) ? d : []; if (FIN_FORM) finRenderForm(); if (FIN_ED) finEdRender(); }); }
 }
+let FIN_FUNC_ESCUTANDO = false;
 function finAbrirForm(tipo, modo) {
   if (!finPodeCriar()) return;
   finEscutar();
@@ -19597,6 +19731,8 @@ function finRenderForm() {
   const statusOps = rec ? [['pendente', 'Pendente', 'relogio'], ['parcial', 'Parcial', 'dinheiro'], ['pago', 'Pago', 'aprovado']] : [['pendente', 'Pendente', 'relogio'], ['pago', 'Pago', 'aprovado']];
   const seg = (campo, ops, cls) => `<div class="fin-seg ${cls || ''}">${ops.map(([v, t, i]) => `<button type="button" class="${f[campo] === v ? 'ativo' : ''}" onclick="FIN_FORM.${campo} = '${v}'; finRenderForm();">${ic(i, 'ic-herda')} ${t}</button>`).join('')}</div>`;
   const quemExiste = rec ? finClientesDisponiveis().some(([n]) => n === f.quem.trim()) : finFornecedoresDisponiveis().includes(f.quem.trim());
+  const funcForm = !rec ? finFuncionarioPorNome(f.quem) : null; // v162
+  if (!rec) finAjustarFuncionario(f, funcForm);
   // serviços/produtos do catálogo (só onde o catálogo está carregado)
   const catalogo = (typeof KB_SERVICOS !== 'undefined' ? KB_SERVICOS.filter((s) => s.ativo !== false).map((s) => ({ id: 's:' + s.id, nome: s.nome, valor: Number(s.valor) || 0, tipo: 'Serviço' })) : [])
     .concat(typeof SRV_PRODUTOS !== 'undefined' ? SRV_PRODUTOS.map((p) => ({ id: 'p:' + p.id, nome: p.nome, valor: Number(p.precoVenda) || 0, tipo: 'Produto' })) : []);
@@ -19606,12 +19742,13 @@ function finRenderForm() {
   const resumoParcelas = f.modo === 'parcelado' && valorNum ? `${f.parcelas}x de ${formatMoney(Math.round((valorNum / f.parcelas) * 100) / 100)}` : '';
   ov.innerHTML = `
     <div class="modal kb-modal fin-form" style="max-width:600px;" role="dialog" aria-modal="true">
-      <div class="modal-header"><h2>${ic(rec ? 'tendencia' : 'carteira')} ${rec ? 'Nova Venda Rápida' : 'Lançar Despesa'}</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal(); FIN_FORM = null;">✕</button></div>
+      <div class="modal-header"><h2>${ic(rec ? 'tendencia' : 'carteira')} ${rec ? 'Nova Venda Rápida' : (funcForm ? 'Lançar saída de funcionário' : 'Lançar Despesa')}</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal(); FIN_FORM = null;">✕</button></div>
       <p class="cfg-modal-sub">${rec ? 'Registre uma venda de forma rápida e prática' : 'Registre uma despesa avulsa ou recorrente'}</p>
       <div class="kb-wiz-corpo">
-        <div class="field full"><label>${ic(rec ? 'usuario' : 'pacote')} ${rec ? 'Cliente' : 'Fornecedor'}</label>
-          <input type="text" id="fin-f-quem" list="fin-lista-${rec ? 'clientes' : 'fornecedores'}" maxlength="100" value="${escapeHtml(f.quem)}" placeholder="${rec ? 'Buscar cliente...' : 'Buscar fornecedor...'}" oninput="FIN_FORM.quem = this.value" onchange="finRenderForm()">${finDatalistHtml(rec)}
-          ${f.quem.trim() && !quemExiste ? `<p class="nivel-ajuda">"${escapeHtml(f.quem.trim())}" não está cadastrado — vai como ${rec ? 'cliente' : 'fornecedor'} avulso.</p>` : ''}</div>
+        <div class="field full"><label>${ic(rec ? 'usuario' : 'pacote')} ${rec ? 'Cliente' : 'Fornecedor ou funcionário'}</label>
+          <input type="text" id="fin-f-quem" list="fin-lista-${rec ? 'clientes' : 'fornecedores'}" maxlength="100" value="${escapeHtml(f.quem)}" placeholder="${rec ? 'Buscar cliente...' : 'Buscar fornecedor ou funcionário...'}" oninput="FIN_FORM.quem = this.value" onchange="finRenderForm()">${finDatalistHtml(rec)}
+          ${f.quem.trim() && !quemExiste && !funcForm ? `<p class="nivel-ajuda">"${escapeHtml(f.quem.trim())}" não está cadastrado — vai como ${rec ? 'cliente' : 'fornecedor'} avulso.</p>` : ''}</div>
+        ${funcForm ? finBlocoFuncionarioHtml(funcForm, f, 'FIN_FORM') : ''}
         ${rec && finEstaNoCrm() && typeof CRM_NEGOCIOS_DATA !== 'undefined' ? (() => {
           const negocios = CRM_NEGOCIOS_DATA.filter((n) => f.quem.trim() && n.cliente === f.quem.trim() && n.etapa !== 'fechado' && n.etapa !== 'perdido');
           return `<div class="field full"><label>${ic('kanban')} Mover lead no pipeline</label>
@@ -19640,10 +19777,10 @@ function finRenderForm() {
         </div>
         ${rec && finEstaNoCrm() ? `<div class="fin-caixa kb-linha-switch"><div><strong>Gerar Tarefa ou Projeto</strong><span>Cria uma tarefa ou projeto no Kanban para essa venda.</span></div><label class="switch"><input type="checkbox" ${f.gerarKanban ? 'checked' : ''} onchange="FIN_FORM.gerarKanban = this.checked; finRenderForm();"><span class="switch-slider"></span></label></div>
           ${f.gerarKanban ? `<div class="fin-seg" style="margin:-4px 0 10px;"><button type="button" class="${f.kanbanTipo === 'tarefa' ? 'ativo' : ''}" onclick="FIN_FORM.kanbanTipo = 'tarefa'; finRenderForm();">${ic('tarefas', 'ic-herda')} Tarefa</button><button type="button" class="${f.kanbanTipo === 'projeto' ? 'ativo' : ''}" onclick="FIN_FORM.kanbanTipo = 'projeto'; finRenderForm();">${ic('maleta', 'ic-herda')} Projeto</button></div>` : ''}` : ''}
-        <div class="field full"><label>${ic('tag')} Classificação — categoria financeira</label><select onchange="FIN_FORM.categoriaId = this.value"><option value="">Sem categoria</option>${finCategorias(f.tipo).map((c) => `<option value="${escapeHtml(c.id)}"${c.id === f.categoriaId ? ' selected' : ''}>${escapeHtml(c.nome)}</option>`).join('')}</select></div>
+        ${funcForm ? `<p class="kb-vazio-mini">Categoria: <b>${f.saidaFunc === 'adiantamento' ? 'Adiantamentos' : 'Pagamentos'}</b> (pelo tipo escolhido acima; alimenta a caixa do Painel).</p>` : `<div class="field full"><label>${ic('tag')} Classificação — categoria financeira</label><select onchange="FIN_FORM.categoriaId = this.value"><option value="">Sem categoria</option>${finCategorias(f.tipo).map((c) => `<option value="${escapeHtml(c.id)}"${c.id === f.categoriaId ? ' selected' : ''}>${escapeHtml(c.nome)}</option>`).join('')}</select></div>`}
         <div class="field full"><label>${ic('documento')} Observações (opcional)</label><textarea rows="2" maxlength="500" placeholder="Adicione observações..." oninput="FIN_FORM.observacoes = this.value">${escapeHtml(f.observacoes)}</textarea></div>
       </div>
-      <div class="cfg-modal-rodape"><button type="button" class="btn" style="flex:1; justify-content:center;" onclick="srvFecharModal(); FIN_FORM = null;">Cancelar</button><button type="button" class="btn ${rec ? 'fin-btn-venda' : 'fin-btn-despesa'}" style="flex:1; justify-content:center;" onclick="finSalvarForm()">${rec ? 'Lançar venda' : 'Lançar'}</button></div>
+      <div class="cfg-modal-rodape"><button type="button" class="btn" style="flex:1; justify-content:center;" onclick="srvFecharModal(); FIN_FORM = null;">Cancelar</button><button type="button" class="btn ${rec ? 'fin-btn-venda' : 'fin-btn-despesa'}" style="flex:1; justify-content:center;" onclick="finSalvarForm()">${rec ? 'Lançar venda' : (funcForm ? (f.saidaFunc === 'adiantamento' ? 'Lançar adiantamento' : 'Lançar pagamento') : 'Lançar')}</button></div>
     </div>`;
 }
 function finAdicionarItemVenda(id) {
@@ -19679,6 +19816,12 @@ function finSalvarForm() {
   base[rec ? 'cliente' : 'fornecedor'] = quem;
   if (rec && f.itens.length) base.itens = f.itens.map((i) => ({ id: i.id, nome: i.nome, valor: i.valor }));
   if (!rec) base.subtipo = finCatFixa(base.categoriaId) ? finCatFixa(base.categoriaId).subtipo : (f.modo === 'recorrente' ? 'pagamento' : 'variavel');
+  // v162: saída de funcionário → tipo (pagamento/adiantamento), categoria fixa e o cliente guardado no dia
+  const funcSalvar = !rec ? finFuncionarioPorNome(quem) : null;
+  if (funcSalvar) {
+    if (finClientesDoFuncionario(funcSalvar).length > 1 && !f.clienteSaida) { avisar('Escolha de qual cliente é esta saída (ou "Nenhum — despesas gerais").'); return; }
+    Object.assign(base, finCamposFuncionario(f, funcSalvar));
+  }
   let criados = 0;
   if (f.modo === 'avista') {
     const pagoParcial = Math.round((Number(f.valorPago) || 0) * 100) / 100;
@@ -19695,7 +19838,7 @@ function finSalvarForm() {
     }
   } else {
     const mes0 = f.vencimento.slice(0, 7);
-    const recor = finCriarRecorrencia(Object.assign({ itens: base.itens || [], tipo: f.tipo, descricao: base.descricao, valor, dia: Number(f.vencimento.slice(8, 10)), inicio: mes0, fim: f.recDuracao === 'meses' ? finSomarMeses(mes0, f.recMeses - 1) : '', categoriaId: f.categoriaId, moeda: f.moeda, subtipo: rec ? '' : 'pagamento', origem: { tipo: rec ? 'venda-rapida' : 'manual' } }, rec ? { cliente: quem } : { fornecedor: quem }));
+    const recor = finCriarRecorrencia(Object.assign({ itens: base.itens || [], tipo: f.tipo, descricao: base.descricao, valor, dia: Number(f.vencimento.slice(8, 10)), inicio: mes0, fim: f.recDuracao === 'meses' ? finSomarMeses(mes0, f.recMeses - 1) : '', categoriaId: funcSalvar ? base.categoriaId : f.categoriaId, moeda: f.moeda, subtipo: rec ? '' : (funcSalvar ? base.subtipo : 'pagamento'), origem: { tipo: rec ? 'venda-rapida' : 'manual' } }, rec ? { cliente: quem } : { fornecedor: quem }, funcSalvar ? { funcionarioId: base.funcionarioId, clienteSaida: base.clienteSaida } : {}));
     if (recor) criados = 1;
   }
   if (!criados) return;
@@ -24108,7 +24251,7 @@ function handleNovoCadastroSimples(moduloKey) {
   def.fields.forEach((f) => {
     const el = form.querySelector(`[data-novo-key="${f.key}"]`);
     if (!el) return;
-    novo[f.key] = f.type === 'checkbox' ? el.checked : el.value;
+    novo[f.key] = f.type === 'checkbox' ? el.checked : (el.dataset.lista === '1' ? fichaListaLer(el) : el.value);
   });
   if (def.camposExtras) Object.assign(novo, def.camposExtras());
   if (typeof def.aoCriar === 'function') { try { def.aoCriar(novo); } catch (e) { console.error(e); } }
@@ -24117,6 +24260,7 @@ function handleNovoCadastroSimples(moduloKey) {
   cloudSet(def.storageKey, CADASTROS_DATA[moduloKey]);
   renderCadastroTabela(moduloKey);
   form.reset();
+  if (moduloKey === 'funcionario') funcNovoClientesMontar(); // v162: zera a lista de clientes do formulário
   closeModal(def.modalNovoId);
 }
 
@@ -24321,15 +24465,18 @@ registrarModuloCadastro('funcionario', {
 
     { key: 'contatoEmergenciaNome', label: 'Contato de emergência — nome', type: 'text', secao: 'Emergência' },
     { key: 'contatoEmergenciaTelefone', label: 'Contato de emergência — telefone', type: 'tel' },
+
+    { key: 'clientes', label: 'Clientes que atende', type: 'clientes', full: true, secao: 'Clientes' },
   ],
   colunas: [
     { key: 'nome', label: 'Funcionário' },
     { key: 'cargo', label: 'Cargo' },
+    { key: 'clientes', label: 'Clientes', render: (i) => { const v = Array.isArray(i.clientes) ? i.clientes.filter(Boolean) : []; return v.length ? escapeHtml(v.join(', ')) : '<span class="kb-vazio-mini">—</span>'; } },
     { key: 'telefone', label: 'Telefone' },
     { key: 'status', label: 'Status', render: (i) => cadSituacao(i.status === 'ativo' ? 'ativo' : 'inativo', CAD_ATIVO) },
   ],
   renderAcoes: (i) => escAcoes(i),
-  aposRender: () => { if (typeof escIniciar === 'function') escIniciar(); },
+  aposRender: () => { if (typeof escIniciar === 'function') escIniciar(); if (!document.querySelector('#func-novo-clientes .ficha-clientes')) funcNovoClientesMontar(); },
 });
 
 function pedidosVendaSeed() {
@@ -25336,6 +25483,117 @@ function renderPainelLeitura() {
   renderComparativoMensal();
   renderPendentesPainel();
   renderFinanceCalendar();
+  lpcLigarCaixas();
+}
+
+// =====================================================================
+// ---------- v162: lucro por cliente, Pagamentos e Adiantamentos clicáveis (Painel do ERP) ----------
+// Mesmos lançamentos e mesma regra da caixa "Resultado do mês": tudo o que foi lançado no mês (pago ou não),
+// sem os cancelados. Receita → cliente da receita. Saída → o cliente guardado na saída (clienteSaida, gravado no
+// dia do lançamento); sem cliente → "Despesas gerais da empresa". A soma das linhas é sempre o lucro da caixa.
+// Só quem vê o financeiro (Diretor e Financeiro).
+// =====================================================================
+function lpcNorm(n) { return String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim(); }
+function lpcLancamentosDoMes(lancs, mes) {
+  return (lancs || []).filter((l) => l && l.status !== 'cancelado' && (l.competencia || String(l.vencimento || '').slice(0, 7)) === mes);
+}
+function lucroPorCliente(lancs, mes) {
+  const doMes = lpcLancamentosDoMes(lancs, mes);
+  const porCli = new Map();
+  const cli = (nome) => {
+    const k = lpcNorm(nome) || '__sem';
+    if (!porCli.has(k)) porCli.set(k, { chave: k, nome: k === '__sem' ? 'Sem cliente' : String(nome).trim(), receitas: [], saidas: [], totalReceitas: 0, totalSaidas: 0, lucro: 0 });
+    return porCli.get(k);
+  };
+  const gerais = { saidas: [], total: 0 };
+  let receita = 0, despesa = 0;
+  doMes.forEach((l) => {
+    const v = Number(l.valor) || 0;
+    if (l.tipo === 'receber') { const c = cli(l.cliente); c.receitas.push(l); c.totalReceitas += v; receita += v; }
+    else if (l.tipo === 'pagar') {
+      despesa += v;
+      if (lpcNorm(l.clienteSaida)) { const c = cli(l.clienteSaida); c.saidas.push(l); c.totalSaidas += v; }
+      else { gerais.saidas.push(l); gerais.total += v; }
+    }
+  });
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const clientes = Array.from(porCli.values()).map((c) => Object.assign(c, { totalReceitas: r2(c.totalReceitas), totalSaidas: r2(c.totalSaidas), lucro: r2(c.totalReceitas - c.totalSaidas) }))
+    .sort((a, b) => (a.chave === '__sem') - (b.chave === '__sem') || b.lucro - a.lucro || a.nome.localeCompare(b.nome));
+  gerais.total = r2(gerais.total);
+  return { mes, clientes, gerais, receita: r2(receita), despesa: r2(despesa), lucro: r2(receita - despesa) };
+}
+function lpcData(l) { const d = String(l.vencimento || '').slice(0, 10); return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '—'; }
+function lpcEtiquetaReceita(l) {
+  if (l.status === 'pago') return '<span class="badge badge-success">recebido</span>';
+  if (l.status === 'parcial' || Number(l.valorPago) > 0) return `<span class="badge badge-warning">a receber</span> <small class="kb-vazio-mini">${formatMoney(Number(l.valorPago) || 0)} já recebido</small>`;
+  return '<span class="badge badge-warning">a receber</span>';
+}
+function lpcEtiquetaSaida(l) { return l.status === 'pago' ? '<span class="badge badge-success">pago</span>' : '<span class="badge badge-warning">a pagar</span>'; }
+function lpcTipoSaidaTexto(l) { const t = typeof finTipoSaida === 'function' ? finTipoSaida(l) : ''; return t === 'adiantamento' ? 'Adiantamento' : t === 'pagamento' ? 'Pagamento' : 'Saída'; }
+function lpcPode() { if (FIREBASE_PRONTO && TENANT_ID && !nivelVeFinanceiro()) { avisarSemPermissaoNivel('o financeiro'); return false; } return true; }
+function lpcMes() { return FINANCE_MES_ATUAL || mesKeyDoHoje(); }
+function lpcNomeMes(mes) { return typeof finNomeMes === 'function' ? finNomeMes(mes) : mes; }
+function lpcModal(html) {
+  const ov = srvGarantirModal();
+  ov.innerHTML = `<div class="modal kb-modal lpc-modal" style="max-width:560px;" role="dialog" aria-modal="true">${html}</div>`;
+  openModal('modal-srv');
+  const b = ov.querySelector('.close-btn'); if (b) b.focus();
+}
+function lpcCabecalho(titulo, sub, voltar) {
+  return `<div class="modal-header"><h2>${voltar ? `<button type="button" class="lpc-voltar" aria-label="Voltar" onclick="${voltar}">‹</button> ` : ''}${escapeHtml(titulo)}</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal()">✕</button></div>${sub ? `<p class="cfg-modal-sub">${sub}</p>` : ''}`;
+}
+function lpcAbrirLucro() {
+  if (!lpcPode()) return;
+  const mes = lpcMes(); const r = lucroPorCliente(FIN_LANC, mes); LPC_ULTIMO = r;
+  const linha = (c) => `<button type="button" class="lpc-linha" onclick="lpcAbrirCliente('${escapeParaOnclick(c.chave)}')"><span class="lpc-nome">${escapeHtml(c.nome)}</span><span class="lpc-valor ${c.lucro < 0 ? 'lpc-neg' : 'lpc-pos'}">${c.lucro < 0 ? '−' : '+'}${formatMoney(Math.abs(c.lucro))}</span><span class="lpc-seta" aria-hidden="true">›</span></button>`;
+  lpcModal(lpcCabecalho('Lucro por cliente', `${escapeHtml(lpcNomeMes(mes))} · tudo o que foi lançado no mês, recebido ou não`) + `
+    <div class="lpc-lista">${r.clientes.length ? r.clientes.map(linha).join('') : '<p class="kb-vazio-mini">Nenhuma receita lançada neste mês.</p>'}
+      <button type="button" class="lpc-linha lpc-gerais" onclick="lpcAbrirGerais()"><span class="lpc-nome">Despesas gerais da empresa<small>saídas sem cliente</small></span><span class="lpc-valor ${r.gerais.total > 0 ? 'lpc-neg' : ''}">${r.gerais.total > 0 ? '−' : ''}${formatMoney(r.gerais.total)}</span><span class="lpc-seta" aria-hidden="true">›</span></button>
+    </div>
+    <div class="lpc-total"><span>Resultado do mês</span><strong class="${r.lucro < 0 ? 'lpc-neg' : 'lpc-pos'}">${formatMoney(r.lucro)}</strong></div>`);
+}
+let LPC_ULTIMO = null;
+function lpcAbrirCliente(chave) {
+  if (!lpcPode()) return;
+  const r = lucroPorCliente(FIN_LANC, lpcMes()); LPC_ULTIMO = r;
+  const c = r.clientes.find((x) => x.chave === chave); if (!c) { lpcAbrirLucro(); return; }
+  const rec = c.receitas.slice().sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)));
+  const sai = c.saidas.slice().sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)));
+  lpcModal(lpcCabecalho(c.nome, `${escapeHtml(lpcNomeMes(r.mes))}`, 'lpcAbrirLucro()') + `
+    <h3 class="lpc-sub">Receitas <span>${formatMoney(c.totalReceitas)}</span></h3>
+    <div class="lpc-itens">${rec.length ? rec.map((l) => `<div class="lpc-item"><span class="lpc-item-txt">${escapeHtml(l.descricao || 'Receita')}<small>${lpcData(l)}</small></span><span class="lpc-item-val">${formatMoney(Number(l.valor) || 0)}</span><span class="lpc-item-tag">${lpcEtiquetaReceita(l)}</span></div>`).join('') : '<p class="kb-vazio-mini">Sem receita lançada para este cliente no mês.</p>'}</div>
+    <h3 class="lpc-sub">Saídas para este cliente <span>${c.totalSaidas ? '−' : ''}${formatMoney(c.totalSaidas)}</span></h3>
+    <div class="lpc-itens">${sai.length ? sai.map((l) => `<div class="lpc-item"><span class="lpc-item-txt">${escapeHtml(l.fornecedor || l.descricao || 'Saída')} · ${lpcTipoSaidaTexto(l)}<small>${lpcData(l)}${l.fornecedor && l.descricao ? ' · ' + escapeHtml(l.descricao) : ''}</small></span><span class="lpc-item-val">−${formatMoney(Number(l.valor) || 0)}</span><span class="lpc-item-tag">${lpcEtiquetaSaida(l)}</span></div>`).join('') : '<p class="kb-vazio-mini">Nenhuma saída lançada para este cliente no mês.</p>'}</div>
+    <div class="lpc-total"><span>Lucro deste cliente</span><strong class="${c.lucro < 0 ? 'lpc-neg' : 'lpc-pos'}">${formatMoney(c.lucro)}</strong></div>`);
+}
+function lpcAbrirGerais() {
+  if (!lpcPode()) return;
+  const r = lucroPorCliente(FIN_LANC, lpcMes());
+  const sai = r.gerais.saidas.slice().sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)));
+  lpcModal(lpcCabecalho('Despesas gerais da empresa', `${escapeHtml(lpcNomeMes(r.mes))} · saídas sem cliente (aluguel, internet e as lançadas antes do vínculo)`, 'lpcAbrirLucro()') + `
+    <div class="lpc-itens">${sai.length ? sai.map((l) => `<div class="lpc-item"><span class="lpc-item-txt">${escapeHtml(l.fornecedor || l.descricao || 'Saída')} · ${lpcTipoSaidaTexto(l)}<small>${lpcData(l)}${l.fornecedor && l.descricao ? ' · ' + escapeHtml(l.descricao) : ''}</small></span><span class="lpc-item-val">−${formatMoney(Number(l.valor) || 0)}</span><span class="lpc-item-tag">${lpcEtiquetaSaida(l)}</span></div>`).join('') : '<p class="kb-vazio-mini">Nenhuma despesa geral neste mês.</p>'}</div>
+    <div class="lpc-total"><span>Total</span><strong>${formatMoney(r.gerais.total)}</strong></div>
+    <p class="kb-vazio-mini">Para ligar uma saída a um cliente, edite o lançamento no Financeiro e escolha "Cliente desta saída".</p>`);
+}
+// mini caixa de Pagamentos ou Adiantamentos: "Igor · R$ 700 · 20/12 · Ronaldo · pago"
+function lpcAbrirSaidas(subtipo) {
+  if (!lpcPode()) return;
+  const mes = lpcMes();
+  const lista = lpcLancamentosDoMes(FIN_LANC, mes).filter((l) => l.tipo === 'pagar' && finTipoSaida(l) === subtipo).sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)));
+  const total = Math.round(lista.reduce((a, l) => a + (Number(l.valor) || 0), 0) * 100) / 100;
+  lpcModal(lpcCabecalho(subtipo === 'adiantamento' ? 'Adiantamentos' : 'Pagamentos', escapeHtml(lpcNomeMes(mes))) + `
+    <div class="lpc-itens">${lista.length ? lista.map((l) => `<div class="lpc-item"><span class="lpc-item-txt">${escapeHtml(l.fornecedor || l.descricao || '—')} · ${formatMoney(Number(l.valor) || 0)} · ${lpcData(l)}${l.clienteSaida ? ' · ' + escapeHtml(l.clienteSaida) : ''}<small>${l.clienteSaida ? '' : 'sem cliente (despesas gerais)'}</small></span><span class="lpc-item-tag">${lpcEtiquetaSaida(l)}</span></div>`).join('') : `<p class="kb-vazio-mini">Nenhum ${subtipo === 'adiantamento' ? 'adiantamento' : 'pagamento'} lançado neste mês.</p>`}</div>
+    <div class="lpc-total"><span>Total</span><strong>${formatMoney(total)}</strong></div>`);
+}
+function lpcLigarCaixas() {
+  const liga = (id, fn, rotulo) => {
+    const el = document.getElementById(id); if (!el || el.dataset.lpc) return;
+    el.dataset.lpc = '1'; el.classList.add('lpc-clicavel'); el.setAttribute('role', 'button'); el.setAttribute('tabindex', '0'); el.setAttribute('aria-label', rotulo);
+    el.addEventListener('click', fn); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+  };
+  liga('fin-balao-lucro', lpcAbrirLucro, 'Ver o lucro do mês por cliente');
+  liga('fin-card-pagamentos', () => lpcAbrirSaidas('pagamento'), 'Ver os pagamentos do mês');
+  liga('fin-card-adiantamentos', () => lpcAbrirSaidas('adiantamento'), 'Ver os adiantamentos do mês');
 }
 
 // =====================================================================

@@ -6921,3 +6921,41 @@ body:has(main.pg-est) #modal-srv td[style*="color:var(--success)"], body:has(mai
   /* o total do pedido já era maior (20px): continua igual */
   .pg-pv .pv-totais-grid + .pv-totais-grid .field:last-child input { font-size: 20px !important; }
 }
+
+/* ---------- v162: lucro por cliente, Pagamentos e Adiantamentos clicáveis (Painel) ---------- */
+.lpc-clicavel { cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
+.lpc-clicavel:hover { border-color: var(--blue-strong); }
+.lpc-clicavel:focus-visible { outline: 2px solid var(--blue-strong); outline-offset: 2px; }
+.lpc-dica { font-size: 12px; opacity: .75; }
+.lpc-modal .modal-header h2 { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.lpc-voltar { border: 0; background: transparent; color: inherit; font-size: 22px; line-height: 1; cursor: pointer; padding: 0 6px 0 0; }
+.lpc-lista { display: grid; gap: 2px; margin: 4px 0 10px; }
+.lpc-linha { display: grid; grid-template-columns: minmax(0, 1fr) auto 14px; align-items: center; gap: 10px; width: 100%; padding: 11px 10px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+.lpc-linha:hover, .lpc-linha:focus-visible { background: var(--bg-soft, rgba(127,127,127,.08)); outline: none; }
+.lpc-nome { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.lpc-nome small { display: block; font-weight: 400; font-size: 12px; color: var(--text-soft); }
+.lpc-valor { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.lpc-seta { color: var(--text-soft); font-size: 18px; }
+.lpc-pos { color: var(--success, #16a34a); }
+.lpc-neg { color: var(--danger, #dc2626); }
+.lpc-gerais { margin-top: 6px; border-top: 1px dashed var(--border); }
+.lpc-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 12px 10px 4px; border-top: 2px solid var(--border); font-weight: 600; }
+.lpc-total strong { font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lpc-sub { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 700; margin: 14px 0 6px; color: var(--text-soft); text-transform: none; }
+.lpc-sub span { color: var(--text); font-variant-numeric: tabular-nums; }
+.lpc-itens { display: grid; gap: 2px; max-height: 42vh; overflow-y: auto; }
+.lpc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.lpc-item-txt { min-width: 0; overflow-wrap: anywhere; }
+.lpc-item-txt small { display: block; font-size: 12px; color: var(--text-soft); }
+.lpc-item-val { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+@media (max-width: 480px) {
+  .lpc-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .lpc-item-tag { grid-column: 1 / -1; }
+}
+/* ficha do funcionário: clientes que atende */
+.ficha-clientes-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+.ficha-clientes-add { display: flex; gap: 8px; }
+.ficha-clientes-add input { flex: 1; min-width: 0; }
+/* formulário de despesa: saída de funcionário */
+.fin-func .fin-seg { margin-bottom: 10px; }
+.fin-func-adiantado { margin: 6px 0 0; }

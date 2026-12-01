@@ -44,6 +44,11 @@ before(async () => {
   await A.gravar(`tenants/${T}/erp_funcionarios/fu-anderson`, { id: 'fu-anderson', nome: 'Anderson De Oliveira Santos', status: 'ativo', clientes: ['ronaldo '], _pos: 2 });
   await A.gravar(`tenants/${T}/erp_funcionarios/fu-eduardo`, { id: 'fu-eduardo', nome: 'Eduardo', status: 'ativo', clientes: ['Rônaldo'], _pos: 3 });
   await A.gravar(`tenants/${T}/erp_funcionarios/fu-outro`, { id: 'fu-outro', nome: 'Outro Cliente', status: 'ativo', clientes: ['Maria'], _pos: 4 });
+  // v164: cliente Seven Homecare com plantões de 48h alternados (Rogério 48x48 desde o dia 1; Ronaldo — o funcionário — pela tela)
+  await A.gravar(`tenants/${T}/erp_clientes_fornecedores/cl-seven`, { id: 'cl-seven', nome: 'Seven Homecare Ltda', fantasia: 'Seven Homecare', tipoCadastro: 'cliente', tipoPessoa: 'PJ', _pos: 3 });
+  await A.gravar(`tenants/${T}/erp_funcionarios/fu-rogerio`, { id: 'fu-rogerio', nome: 'Rogério', status: 'ativo', clientes: ['Seven Homecare'], _pos: 5,
+    escalas: [{ id: 'esc-rog', cliente: 'Seven Homecare', posto: '', funcao: '', tipo: 'personalizado', horasTrab: 48, horasFolga: 48, inicio: `${dia(1)}T07:00`, fim: '', ativo: true, obs: '', excecoes: {} }] });
+  await A.gravar(`tenants/${T}/erp_funcionarios/fu-ronaldo`, { id: 'fu-ronaldo', nome: 'Ronaldo', status: 'ativo', clientes: ['Seven Homecare'], _pos: 6 });
 });
 after(async () => { await A.fecharTudo(); if (SRV) SRV.close(); });
 
@@ -170,7 +175,7 @@ test('PDF do cliente: calendário A4 deitado, um cartão por plantão de trabalh
 test('Escala do funcionário: mensagem nova do WhatsApp (sem a folga) e PDF em calendário', async () => {
   const p = await A.abrirPessoa(BASE, DIR, { pagina: 'funcionarios.html' });
   await p.page.evaluate(() => { try { sessionStorage.setItem('eagles_backup_lembrete_visto', '1'); } catch (e) {} });
-  await p.page.waitForFunction(() => (CADASTROS_DATA.funcionario || []).length === 4, null, { timeout: 60000 });
+  await p.page.waitForFunction(() => (CADASTROS_DATA.funcionario || []).length === 6, null, { timeout: 60000 });
   await p.page.evaluate(() => { const b = document.getElementById('bkp-lembrete'); if (b) b.remove(); ESC.mes = ''; escAbrirProfissional('fu-igor'); });
   await p.page.waitForSelector('#esc-msg');
   const msg = await p.page.inputValue('#esc-msg');
@@ -205,6 +210,62 @@ test('Financeiro só vê; celular 320 px sem rolar para o lado', async () => {
   const larg = await p.page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(larg <= 321, 'rola para o lado: ' + larg);
   await A.pausa(800); await foto(p.page, '6-celular-320');
+  assert.deepEqual(p.erros, []);
+  await p.ctx.close();
+});
+
+test('v164: atalho Cadastros ▾ Escala; plantão de 48h aparece nos 2 dias (Rogério 1 e 2, Ronaldo 3 e 4...); "Editar dia" ao passar o mouse', async () => {
+  const p = await A.abrirPessoa(BASE, DIR, { pagina: 'clientes-fornecedores.html?escala=1' });
+  await p.page.evaluate(() => { try { sessionStorage.setItem('eagles_backup_lembrete_visto', '1'); } catch (e) {} });
+  assert.ok(await p.page.evaluate(() => NAV_ITEMS.find((i) => i.key === 'cadastros').children.some((c) => c.label === 'Escala' && c.href === 'clientes-fornecedores.html?escala=1')), 'atalho no menu');
+  await p.page.waitForSelector('#escc-tela #escc-cli', { timeout: 60000 }); // o atalho abre a escala sozinho
+  await p.page.evaluate(() => { const b = document.getElementById('bkp-lembrete'); if (b) b.remove(); });
+  await p.page.selectOption('#escc-cli', 'Seven Homecare');
+  await p.page.waitForFunction(() => document.querySelectorAll('#escc-tela .escc-func').length === 2, null, { timeout: 60000 });
+  // Ronaldo: personalizado 48 x 48 a partir do dia 3 às 07:00, pela tela do cliente
+  await p.page.locator('#escc-tela .escc-func', { hasText: 'Ronaldo' }).getByRole('button', { name: /Definir plantão/ }).click();
+  await p.page.click('#modal-srv .atd-chips button:has-text("Personalizado")');
+  const nums = p.page.locator('#modal-srv input[type="number"]');
+  await nums.nth(0).fill('48'); await nums.nth(1).fill('48');
+  await p.page.fill('#modal-srv input[type="datetime-local"]', `${dia(3)}T07:00`);
+  await p.page.click('#modal-srv button:has-text("Salvar escala")');
+  await p.page.waitForSelector('#escc-tela .escc-grade');
+  await A.esperar(async () => (await totalCartoes(p.page)) === DIAS, 30000);
+  // um por dia, alternando de 2 em 2: 1-2 Rogério, 3-4 Ronaldo, 5-6 Rogério...
+  for (let d = 1; d <= DIAS; d++) {
+    const quem = Math.floor((d - 1) / 2) % 2 === 0 ? 'Rogério' : 'Ronaldo';
+    assert.deepEqual(await cartoesDoDia(p.page, dia(d)), [`${quem} 07:00 - 07:00`], 'dia ' + d);
+  }
+  // "Editar dia" aparece ao passar o mouse
+  const btn = p.page.locator(`#escc-tela .escc-dia-btn[data-dia="${dia(5)}"]`);
+  assert.equal(await btn.locator('.escc-editar').isVisible(), false);
+  await btn.hover();
+  assert.equal(await btn.locator('.escc-editar').isVisible(), true);
+  await foto(p.page, '7-seven-48x48');
+  // tirar só o dia 2 do plantão de 48h do Rogério: o dia 1 continua
+  await p.page.click(`#escc-tela .escc-dia-btn[data-dia="${dia(2)}"]`);
+  await p.page.waitForSelector('#escc-dia-painel');
+  assert.match(await p.page.textContent('#escc-dia-painel'), /dia 2 de 2 do plantão/);
+  await p.page.click('#escc-dia-painel button:has-text("Tirar deste dia")');
+  await A.esperar(async () => (await cartoesDoDia(p.page, dia(2))).length === 0);
+  assert.deepEqual(await cartoesDoDia(p.page, dia(1)), ['Rogério 07:00 - 07:00']);
+  await A.esperar(async () => ((await funcDoc('fu-rogerio')).escalas[0].excecoes || {})[dia(2)] === 'folga');
+  // o Ronaldo cobre o dia 2 (troca de um dia só)
+  await p.page.click('#escc-dia-painel button:has-text("Voltar a escalar")');
+  await A.esperar(async () => (await cartoesDoDia(p.page, dia(2))).length === 1);
+  await p.page.selectOption('#escc-dia-painel select[aria-label^="Trocar Rogério"]', 'fu-ronaldo');
+  await A.esperar(async () => JSON.stringify(await cartoesDoDia(p.page, dia(2))) === JSON.stringify(['Ronaldo 07:00 - 07:00']));
+  assert.deepEqual(await cartoesDoDia(p.page, dia(1)), ['Rogério 07:00 - 07:00']);
+  assert.deepEqual(await cartoesDoDia(p.page, dia(3)), ['Ronaldo 07:00 - 07:00']);
+  // PDF e WhatsApp contam por dia
+  const [down] = await Promise.all([p.page.waitForEvent('download'), p.page.click('#escc-tela button:has-text("Baixar PDF")')]);
+  assert.equal(contar(pdfTexto(await down.path()), '(ESCALA REFERENTE AO M'), DIAS);
+  if (process.env.CAPTURAS) { const { execFileSync } = await import('node:child_process'); execFileSync('pdftoppm', ['-r', '110', '-png', '-singlefile', await down.path(), `${process.env.CAPTURAS}/8-pdf-seven`]); }
+  const msg = await p.page.evaluate(() => escTextoWhats(escFunc('fu-rogerio'), ESC.mes));
+  const diasRog = Array.from({ length: DIAS }, (_, i) => i + 1).filter((d) => Math.floor((d - 1) / 2) % 2 === 0 && d !== 2).length;
+  assert.match(msg, new RegExp(`Total: ${diasRog} plantão\\(ões\\)`), msg);
+  assert.ok(msg.includes(` ${br(1)} · 07:00 às 07:00 (${br(2)}) · Seven Homecare`), msg);
+  assert.ok(!msg.includes(` ${br(2)} · `), 'dia 2 foi para o Ronaldo');
   assert.deepEqual(p.erros, []);
   await p.ctx.close();
 });

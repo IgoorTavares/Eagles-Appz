@@ -6997,3 +6997,10 @@ body:has(main.pg-est) #modal-srv td[style*="color:var(--success)"], body:has(mai
   .escc-dia-btn { flex-direction: column; }
   .escc-acoes, .escc-acoes select { width: 100%; }
 }
+/* v164: "Editar dia" aparece ao passar o mouse (ou com o foco do teclado) */
+.escc-dia-btn { position: relative; }
+.escc-editar { display: none; margin-left: auto; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; color: var(--blue-strong); white-space: nowrap; }
+.escc-editar .ic { width: 11px; height: 11px; }
+.escc-dia-btn:hover .escc-editar, .escc-dia-btn:focus-visible .escc-editar { display: inline-flex; }
+.escc-dia-btn:hover .escc-qtd, .escc-dia-btn:focus-visible .escc-qtd { display: none; }
+@media (hover: none) { .escc-editar { display: inline-flex; margin-left: 6px; } }

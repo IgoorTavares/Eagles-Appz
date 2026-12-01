@@ -1,5 +1,5 @@
 // ---------- Service Worker · Eagles Labz ----------
-const CACHE_NAME = 'eagles-cache-v163';
+const CACHE_NAME = 'eagles-cache-v164';
 
 const APP_SHELL = [
   './',

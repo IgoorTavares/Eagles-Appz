@@ -1580,6 +1580,7 @@ const NAV_ITEMS = [
       { key: 'clientes-fornecedores', href: 'clientes-fornecedores.html', label: 'Clientes e Fornecedores' },
       { key: 'vendedores', href: 'vendedores.html', label: 'Vendedores' },
       { key: 'funcionarios', href: 'funcionarios.html', label: 'Funcionários' },
+      { key: 'escala', href: 'clientes-fornecedores.html?escala=1', label: 'Escala' }, // v164: abre a escala do cliente
     ],
   },
   {
@@ -6814,6 +6815,11 @@ function selecionarFaviconConfig(input) {
 // nesse sistema — nao é texto generico, cada entrada aqui aconteceu.
 
 const CFG_CHANGELOG = [
+  { data: '01/12/2026 · Ajustes na escala', itens: [
+    { titulo: 'Atalho "Escala" no menu Cadastros', badges: ['novo'], texto: 'Cadastros ▾ Escala abre direto a escala do cliente (escolha o cliente na própria tela).' },
+    { titulo: 'Plantão longo em todos os dias que cobre', badges: ['melhoria'], texto: 'Um plantão de 48 horas (por exemplo, 48x48 no personalizado) agora aparece em cada dia que ele cobre: começou no dia 1, aparece nos dias 1 e 2. Vale para o calendário, o PDF e a mensagem do WhatsApp. Dá para tirar ou trocar só um desses dias.' },
+    { titulo: '"Editar dia" ao passar o mouse', badges: ['melhoria'], texto: 'No calendário da escala, passe o mouse sobre um dia: aparece "Editar dia". Clique para tirar, trocar ou colocar alguém naquele dia.' },
+  ] },
   { data: '01/12/2026 · Escalas', itens: [
     { titulo: 'Escala pelo cliente', badges: ['novo'], texto: 'Em Clientes e Fornecedores, o botão "Escala" abre a escala do cliente com todos os funcionários ligados a ele. Defina o plantão de cada um (12x36, 24x48...) e o mês se preenche sozinho. Clique num dia do calendário para tirar alguém, trocar por outro funcionário ou colocar alguém só naquele dia. Tudo aparece também na escala de cada funcionário.' },
     { titulo: 'PDF da escala em calendário', badges: ['melhoria'], texto: 'O PDF da escala (do cliente e do funcionário) agora sai como um calendário do mês, de segunda a domingo, com um cartão para cada plantão. Folgas, faltas, férias e trocas não aparecem.' },
@@ -13628,10 +13634,31 @@ function escMarcar(vincId, data, valor) {
   if (escGravar(f)) escRender();
 }
 
+// v164: um plantão longo aparece em CADA dia que cobre (48h a partir do dia 1 → dias 1 e 2; 36h → 2 dias;
+// 12h e 24h → 1 dia). Cada pedaço do dia é um "plantão" no calendário, no PDF e no WhatsApp.
+// Tirar um dia de um plantão longo marca só aquele dia (excecoes['AAAA-MM-DD']); o dia avulso some ao ser apagado.
+function escSegmentos(p, v) {
+  const horas = Math.max(1, Math.round((p.fim - p.inicio) / 3600000));
+  const dias = Math.max(1, Math.ceil(horas / 24));
+  const out = [];
+  for (let k = 0; k < dias && k < 4; k++) {
+    const ini = new Date(p.inicio.getTime() + k * 86400000);
+    const fim = new Date(Math.min(p.fim.getTime(), ini.getTime() + 86400000));
+    const data = kbIsoLocal(ini);
+    const excecao = k === 0 ? (p.extra ? '' : p.excecao) : ((v.excecoes || {})[data] || '');
+    out.push({ inicio: ini, fim, data, excecao, extra: !!p.extra, k, dias, plantao: p });
+  }
+  return out;
+}
+// os pedaços de dia de um vínculo que caem no mês (inclui plantão que começou no fim do mês anterior)
+function escDiasDoVinculo(v, mes) {
+  return escPlantoes(v, finSomarMeses(mes, -1)).concat(escPlantoes(v, mes)).flatMap((p) => escSegmentos(p, v)).filter((s) => s.data.slice(0, 7) === mes);
+}
+
 // ---------- escala do profissional (para mandar no WhatsApp) ----------
 // v163: folga, falta, férias e troca ficam fora da mensagem e do PDF (só os dias de trabalho).
 function escDoProfissional(f, mes) {
-  return (f.escalas || []).flatMap((v) => escPlantoes(v, mes).map((p) => Object.assign(p, { v }))).sort((a, b) => a.inicio - b.inicio);
+  return (f.escalas || []).flatMap((v) => escDiasDoVinculo(v, mes).map((p) => Object.assign(p, { v }))).sort((a, b) => a.inicio - b.inicio);
 }
 function escTextoWhats(f, mes) {
   const pl = escDoProfissional(f, mes).filter((p) => !p.excecao);
@@ -13678,7 +13705,7 @@ function escCliFuncs(cliente) {
 }
 function escDoCliente(cliente, mes) {
   const nomes = escCliNomes(cliente);
-  return escFuncs().flatMap((f) => (f.escalas || []).filter((v) => escVincDoCliente(v, nomes)).flatMap((v) => escPlantoes(v, mes).map((p) => Object.assign(p, { v, f })))).sort((a, b) => a.inicio - b.inicio || String(a.f.nome || '').localeCompare(String(b.f.nome || '')));
+  return escFuncs().flatMap((f) => (f.escalas || []).filter((v) => escVincDoCliente(v, nomes)).flatMap((v) => escDiasDoVinculo(v, mes).map((p) => Object.assign(p, { v, f })))).sort((a, b) => a.inicio - b.inicio || String(a.f.nome || '').localeCompare(String(b.f.nome || '')));
 }
 function escCliLista() {
   const s = new Map();
@@ -13743,7 +13770,7 @@ function escCliRender() {
       const ps = porDia[d] || [];
       const de = d === ESC.dia ? ' escc-sel' : '';
       return `<div class="escc-dia${de}${d === isoHoje() ? ' escc-hoje' : ''}" role="gridcell"><button type="button" class="escc-dia-btn" data-dia="${d}" onclick="escCliDia('${d}')" aria-label="${ESC_SEMANA[i % 7]} ${Number(d.slice(8))}: ${ps.length} plantão(ões)${pode ? '. Ajustar este dia' : ''}">
-        <span class="escc-num"><b>${Number(d.slice(8))}</b><span class="escc-semnome">${ESC_SEMANA[i % 7]}</span>${ps.length ? `<small>(${ps.length} ${ps.length === 1 ? 'plantão' : 'plantões'})</small>` : ''}</span>
+        <span class="escc-num"><b>${Number(d.slice(8))}</b><span class="escc-semnome">${ESC_SEMANA[i % 7]}</span>${ps.length ? `<small class="escc-qtd">(${ps.length} ${ps.length === 1 ? 'plantão' : 'plantões'})</small>` : ''}<span class="escc-editar" aria-hidden="true">${ic(pode ? 'lapis' : 'olho', 'ic-herda')} ${pode ? 'Editar dia' : 'Ver dia'}</span></span>
         ${ps.map((p) => `<span class="escc-card${p.extra ? ' escc-extra' : ''}"><span class="escc-nome">${escapeHtml(p.f.nome || '')}</span><span class="escc-hora">${ic('relogio', 'ic-herda')} ${escapeHtml(escHorarioCurto(p))}</span></span>`).join('')}
       </button></div>`;
     }).join('')}</div>`;
@@ -13770,7 +13797,7 @@ function escCliHtmlDia(c) {
   const horaPadrao = ref ? escHH(ref.inicio) : '07:00', horasPadrao = ref ? Math.round((ref.fim - ref.inicio) / 3600000) : 12;
   return `<div class="escc-painel" id="escc-dia-painel" role="region" aria-label="Ajustar o dia ${escapeHtml(formatDatePt(d))}">
     <div class="fin-painel-cab"><strong>${escDia(d)} ${escapeHtml(formatDatePt(d))}</strong><span class="kb-espaco"></span><button type="button" class="btn btn-small" onclick="ESC.dia=''; escCliRender()">Fechar o dia</button></div>
-    ${ativos.length ? ativos.map((p, i) => `<div class="escc-linha"><span><b>${escapeHtml(p.f.nome || '')}</b> · ${escapeHtml(escHorario(p))}${p.extra ? ' <span class="badge badge-blue">só este dia</span>' : ''}</span>${pode ? `<span class="escc-acoes">
+    ${ativos.length ? ativos.map((p, i) => `<div class="escc-linha"><span><b>${escapeHtml(p.f.nome || '')}</b> · ${escapeHtml(escHorario(p))}${p.extra ? ' <span class="badge badge-blue">só este dia</span>' : ''}${p.dias > 1 ? ` <span class="badge">dia ${p.k + 1} de ${p.dias} do plantão</span>` : ''}</span>${pode ? `<span class="escc-acoes">
         <button type="button" class="btn btn-small" onclick="escCliTirar(${i})">Tirar deste dia</button>
         ${funcs.length > 1 ? `<select class="srv-select esc-sel" aria-label="Trocar ${escapeHtml(p.f.nome || '')} por" onchange="if (this.value) escCliTrocar(${i}, this.value)"><option value="">Trocar por…</option>${opcoes(p.f.id)}</select>` : ''}</span>` : ''}</div>`).join('') : '<p class="kb-vazio-mini">Ninguém trabalha neste dia.</p>'}
     ${fora.length ? `<p class="kb-vazio-mini">Fora deste dia (não aparece no calendário nem no PDF): ${fora.map((p, i) => `${escapeHtml(p.f.nome || '')} (${escapeHtml(ESC_EXCECOES[p.excecao] || p.excecao)})${pode ? ` <button type="button" class="btn btn-small btn-ghost" onclick="escCliDesfazer(${i})">Voltar a escalar</button>` : ''}`).join(' · ')}</p>` : ''}
@@ -13791,7 +13818,7 @@ function escCliVincAvulso(f, c) {
 function escCliPlantoesDia() { const d = ESC.dia; return escDoCliente(ESC.cliente, d.slice(0, 7)).filter((p) => p.data === d); }
 function escCliTirarPlantao(p) {
   const v = p.v;
-  if (p.extra) { v.extras = Object.assign({}, v.extras || {}); delete v.extras[p.data]; }
+  if (p.extra && !p.k) { v.extras = Object.assign({}, v.extras || {}); delete v.extras[p.data]; }
   else { v.excecoes = Object.assign({}, v.excecoes || {}); v.excecoes[p.data] = 'folga'; }
   v.atualizadoEm = new Date().toISOString();
 }
@@ -13799,8 +13826,6 @@ function escCliPorExtra(f, c, d, hora, horas) {
   const v = escCliVincAvulso(f, c);
   v.extras = Object.assign({}, v.extras || {});
   v.extras[d] = { hora, horas };
-  // se esse dia estava como folga no ciclo dele, volta a valer só o dia avulso
-  if (v.excecoes && v.excecoes[d]) { v.excecoes = Object.assign({}, v.excecoes); delete v.excecoes[d]; }
   v.atualizadoEm = new Date().toISOString();
 }
 function escCliTirar(i) {
@@ -13814,7 +13839,7 @@ function escCliTrocar(i, novoId) {
   if (!exigirPodeOperar('editar escalas')) return;
   const p = escCliPlantoesDia().filter((x) => !x.excecao)[i], novo = escFunc(novoId);
   if (!p || !novo || novo.id === p.f.id) return;
-  const horas = Math.max(1, Math.round((p.fim - p.inicio) / 3600000));
+  const horas = Math.max(1, Math.round((p.fim - p.inicio) / 3600000)); // o pedaço daquele dia (até 24h)
   escCliTirarPlantao(p);
   escCliPorExtra(novo, ESC.cliente, p.data, escHH(p.inicio), horas);
   novo.atualizadoEm = new Date().toISOString();
@@ -24931,13 +24956,18 @@ function clientesFornSeed() {
 let CLIENTE_FORN_DETALHE_ID = null;
 let CLIENTE_FORN_MODO_EDICAO = false;
 
+let ESC_ABRIR_PELA_URL = false;
 function initClientesFornPage() {
+  ESC_ABRIR_PELA_URL = new URLSearchParams(location.search).get('escala') === '1';
   if (new URLSearchParams(location.search).get('novo') === '1') setTimeout(() => { if (document.getElementById('modal-novo-cliente-forn')) openModal('modal-novo-cliente-forn'); }, 400);
   cloudWatch(CLIENTES_FORN_KEY, clientesFornSeed(), (data) => {
     CLIENTES_FORN_DATA = data;
     CLIENTES_FORN_DATA_CARREGADO = true;
     renderClientesFornTabela();
     filtrarClientesForn();
+    // v164: atalho Cadastros ▾ Escala (abre a escala quando os clientes chegam) e escala aberta acompanha mudanças
+    if (ESC_ABRIR_PELA_URL) { ESC_ABRIR_PELA_URL = false; escAbrirCliente(); }
+    else if (typeof ESC !== 'undefined' && ESC.modo === 'cliente' && !ESC.ed && document.getElementById('escc-tela')) escCliRender();
   });
   const form = document.getElementById('form-novo-cliente-forn');
   if (form) form.addEventListener('submit', handleNovoClienteForn);

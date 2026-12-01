@@ -6814,6 +6814,11 @@ function selecionarFaviconConfig(input) {
 // nesse sistema — nao é texto generico, cada entrada aqui aconteceu.
 
 const CFG_CHANGELOG = [
+  { data: '01/12/2026 · Escalas', itens: [
+    { titulo: 'Escala pelo cliente', badges: ['novo'], texto: 'Em Clientes e Fornecedores, o botão "Escala" abre a escala do cliente com todos os funcionários ligados a ele. Defina o plantão de cada um (12x36, 24x48...) e o mês se preenche sozinho. Clique num dia do calendário para tirar alguém, trocar por outro funcionário ou colocar alguém só naquele dia. Tudo aparece também na escala de cada funcionário.' },
+    { titulo: 'PDF da escala em calendário', badges: ['melhoria'], texto: 'O PDF da escala (do cliente e do funcionário) agora sai como um calendário do mês, de segunda a domingo, com um cartão para cada plantão. Folgas, faltas, férias e trocas não aparecem.' },
+    { titulo: 'Mensagem da escala no WhatsApp', badges: ['melhoria'], texto: 'A mensagem para o funcionário agora pede que ele confirme a disponibilidade para as datas. Ao lado, o botão "Baixar PDF" para anexar o calendário na conversa.' },
+  ] },
   { data: '01/12/2026 · Lucro por cliente', itens: [
     { titulo: 'Lucro do mês separado por cliente', badges: ['novo'], texto: 'No Painel, toque na caixa "Resultado do mês (Lucro)": aparece o lucro de cada cliente (o que ele pagou ou vai pagar no mês, menos as saídas ligadas a ele) e a linha "Despesas gerais da empresa" com o que não é de nenhum cliente. Tocando no cliente, aparecem as receitas (recebido / a receber) e as saídas (pago / a pagar). Só para Diretor e Financeiro.' },
     { titulo: 'Funcionário ligado a clientes', badges: ['novo'], texto: 'Na ficha do funcionário (Cadastros → Funcionários) há o campo "Clientes que atende", com um ou mais clientes.' },
@@ -13469,40 +13474,59 @@ async function metaAtualizar() {
 // sem mexer no ciclo. Guardado no próprio cadastro (funcionario.escalas).
 const ESC_TIPOS = { '12x36': [12, 36], '24x48': [24, 48], '24x72': [24, 72], '12x60': [12, 60], personalizado: null };
 const ESC_EXCECOES = { folga: 'Folga', troca: 'Troca', ferias: 'Férias', falta: 'Falta' };
-let ESC = { funcId: '', vincId: '', mes: '', ed: null };
+let ESC = { funcId: '', vincId: '', mes: '', ed: null, modo: 'func', cliente: '', dia: '' };
 let ESC_INICIADO = false;
 function escIniciar() {
   if (ESC_INICIADO) return;
   ESC_INICIADO = true;
   if (typeof CLIENTES_FORN_DATA_CARREGADO !== 'undefined' && !CLIENTES_FORN_DATA_CARREGADO) cloudWatch(CLIENTES_FORN_KEY, [], (d) => { CLIENTES_FORN_DATA = Array.isArray(d) ? d : []; CLIENTES_FORN_DATA_CARREGADO = true; });
+  // v163: na página de Clientes os funcionários não são carregados pelo cadastro; a escala do cliente precisa deles
+  if (!document.getElementById('modal-novo-funcionario') && !Array.isArray(CADASTROS_DATA['funcionario']) && !FIN_FUNC_ESCUTANDO) {
+    FIN_FUNC_ESCUTANDO = true;
+    cloudWatch('eagles_funcionarios_v1', [], (d) => { CADASTROS_DATA['funcionario'] = Array.isArray(d) ? d : []; if (ESC.modo === 'cliente' && !ESC.ed && document.getElementById('escc-tela')) escCliRender(); });
+  }
 }
+function escAtualizarTabela() { if (document.getElementById('modal-novo-funcionario')) renderCadastroTabela('funcionario'); }
 // v162: campo "Clientes que atende" no formulário de novo funcionário
 function funcNovoClientesMontar() { const el = document.getElementById('func-novo-clientes'); if (el) el.innerHTML = `<label>Clientes que atende</label>${fichaClientesHtml('clientes', [], true, 'data-novo-key')}`; }
 function escFuncs() { return (CADASTROS_DATA['funcionario'] || []).filter((f) => f.status !== 'inativo'); }
 function escFunc(id) { return (CADASTROS_DATA['funcionario'] || []).find((f) => f.id === id); }
 function escClientes() { const l = (typeof CLIENTES_FORN_DATA !== 'undefined' ? CLIENTES_FORN_DATA : []).filter((c) => c.tipoCadastro !== 'fornecedor').map((c) => c.nome || c.razaoSocial).filter(Boolean); return Array.from(new Set(l)).sort((a, b) => a.localeCompare(b)); }
 function escHoras(v) { return v.tipo === 'personalizado' ? [Number(v.horasTrab) || 12, Number(v.horasFolga) || 36] : (ESC_TIPOS[v.tipo] || [12, 36]); }
-function escNomeTipo(v) { const [t, f] = escHoras(v); return `${t}x${f}`; }
+function escNomeTipo(v) { if (v && v.tipo === 'avulso') return 'Dias avulsos'; const [t, f] = escHoras(v); return `${t}x${f}`; }
 // todos os plantões do vínculo que começam no mês (ano-mês "AAAA-MM")
+// v163: além do ciclo, o vínculo pode ter dias avulsos (extras: { 'AAAA-MM-DD': { hora: 'HH:MM', horas: 12 } }),
+// colocados pela escala do cliente. Um vínculo "avulso" não tem ciclo, só esses dias.
 function escPlantoes(v, mes) {
-  if (!v || !v.inicio || v.ativo === false) return [];
-  const [t, f] = escHoras(v), ciclo = (t + f) * 3600000;
-  const ini = new Date(v.inicio);
-  if (isNaN(ini) || !ciclo) return [];
+  if (!v || v.ativo === false) return [];
   const [a, m] = mes.split('-').map(Number);
   const m0 = new Date(a, m - 1, 1).getTime(), m1 = new Date(a, m, 1).getTime();
-  const fimVinculo = v.fim ? new Date(v.fim + 'T23:59:59').getTime() : Infinity;
-  let k = Math.max(0, Math.floor((m0 - ini.getTime()) / ciclo));
   const out = [];
-  for (let n = 0; n < 400; n++, k++) {
-    const s = ini.getTime() + k * ciclo;
-    if (s >= m1 || s > fimVinculo) break;
-    if (s < m0) continue;
-    const d0 = new Date(s), d1 = new Date(s + t * 3600000);
-    const data = kbIsoLocal(d0);
-    out.push({ inicio: d0, fim: d1, data, excecao: (v.excecoes || {})[data] || '' });
+  if (v.inicio && v.tipo !== 'avulso') {
+    const [t, f] = escHoras(v), ciclo = (t + f) * 3600000;
+    const ini = new Date(v.inicio);
+    if (!isNaN(ini) && ciclo) {
+      const fimVinculo = v.fim ? new Date(v.fim + 'T23:59:59').getTime() : Infinity;
+      let k = Math.max(0, Math.floor((m0 - ini.getTime()) / ciclo));
+      for (let n = 0; n < 400; n++, k++) {
+        const s = ini.getTime() + k * ciclo;
+        if (s >= m1 || s > fimVinculo) break;
+        if (s < m0) continue;
+        const d0 = new Date(s), d1 = new Date(s + t * 3600000);
+        const data = kbIsoLocal(d0);
+        out.push({ inicio: d0, fim: d1, data, excecao: (v.excecoes || {})[data] || '' });
+      }
+    }
   }
-  return out;
+  Object.entries(v.extras || {}).forEach(([data, x]) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || data.slice(0, 7) !== mes || !x) return;
+    const hora = /^\d{2}:\d{2}$/.test(x.hora || '') ? x.hora : '07:00';
+    const horas = Math.min(72, Math.max(1, Number(x.horas) || 12));
+    const d0 = new Date(`${data}T${hora}:00`);
+    if (isNaN(d0)) return;
+    out.push({ inicio: d0, fim: new Date(d0.getTime() + horas * 3600000), data, excecao: '', extra: true });
+  });
+  return out.sort((x, y) => x.inicio - y.inicio);
 }
 const escHH = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const escDia = (iso) => ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][new Date(iso + 'T12:00:00').getDay()];
@@ -13511,11 +13535,12 @@ function escHorario(p) { const outroDia = kbIsoLocal(p.fim) !== p.data; return `
 // ---------- escalas de um funcionário ----------
 function escAbrir(funcId) {
   escIniciar();
-  ESC.funcId = funcId; ESC.vincId = ''; ESC.ed = null; ESC.mes = ESC.mes || isoHoje().slice(0, 7);
+  ESC.funcId = funcId; ESC.vincId = ''; ESC.ed = null; ESC.modo = 'func'; ESC.mes = ESC.mes || isoHoje().slice(0, 7);
   escRender();
   openModal('modal-srv');
 }
 function escRender() {
+  if (ESC.modo === 'cliente' && !ESC.ed) { escCliRender(); return; }
   const f = escFunc(ESC.funcId);
   if (!f) return;
   const vincs = f.escalas || [];
@@ -13529,7 +13554,7 @@ function escRender() {
     ${vincs.length ? `<div class="pgx-lista">${vincs.map((v) => { const prox = escPlantoes(v, isoHoje().slice(0, 7)).concat(escPlantoes(v, finSomarMeses(isoHoje().slice(0, 7), 1))).filter((p) => p.fim >= new Date() && !p.excecao).slice(0, 3); const id = escapeParaOnclick(v.id); return `<div class="pgx-item">
       <span class="pgx-ic" style="background:#0ea5e9">${ic('calendario', 'ic-herda')}</span>
       <div class="pgx-txt"><strong>${escapeHtml(v.cliente)}${v.posto ? ' · ' + escapeHtml(v.posto) : ''}</strong><span style="color:var(--text-soft);">${escapeHtml(escNomeTipo(v))}${v.funcao ? ' · ' + escapeHtml(v.funcao) : ''}${v.ativo === false ? ' · pausado' : ''}</span><small>${prox.length ? 'Próximos: ' + prox.map((p) => `${escDia(p.data)} ${formatDatePt(p.data).slice(0, 5)} ${escHH(p.inicio)}`).join(' · ') : 'Sem plantões nos próximos dias'}</small></div>
-      <div class="pgx-acoes"><button type="button" class="btn btn-small" onclick="ESC.vincId='${id}'; escRender()">${ic('calendario', 'ic-herda')} Plantões</button>${pode ? `<button type="button" class="btn btn-small" onclick="escEditar('${id}')">${ic('lapis', 'ic-herda')}</button>` : ''}</div></div>`; }).join('')}</div>`
+      <div class="pgx-acoes"><button type="button" class="btn btn-small" onclick="ESC.vincId='${id}'; escRender()">${ic('calendario', 'ic-herda')} Plantões</button>${pode && v.tipo !== 'avulso' ? `<button type="button" class="btn btn-small" onclick="escEditar('${id}')">${ic('lapis', 'ic-herda')}</button>` : ''}</div></div>`; }).join('')}</div>`
       : `<div class="atd-vazio">${ic('calendario')}<strong>Nenhuma escala ainda</strong><span>Vincule ${escapeHtml(String(f.nome || '').split(' ')[0])} a um cliente e escolha o plantão (12x36, 24x48...).</span></div>`}
     <div class="cfg-modal-rodape"><button type="button" class="btn" onclick="escAbrirProfissional('${escapeParaOnclick(f.id)}')">${ic('conversa', 'ic-herda')} Escala do mês (WhatsApp)</button><span class="kb-espaco"></span>${pode ? `<button type="button" class="btn btn-primary" onclick="escEditar('')">${ic('mais', 'ic-herda')} Vincular a um cliente</button>` : ''}</div>`;
   ov.innerHTML = `<div class="modal kb-modal" style="max-width:680px;" role="dialog" aria-modal="true">
@@ -13540,7 +13565,7 @@ function escEditar(vincId) {
   const f = escFunc(ESC.funcId);
   const v = vincId ? (f.escalas || []).find((x) => x.id === vincId) : null;
   const amanha = atdMaisDias(isoHoje(), 1);
-  ESC.ed = v ? JSON.parse(JSON.stringify(v)) : { id: '', cliente: '', posto: '', funcao: f.cargo || '', tipo: '12x36', horasTrab: 12, horasFolga: 36, inicio: `${amanha}T07:00`, fim: '', ativo: true, obs: '', excecoes: {} };
+  ESC.ed = v ? JSON.parse(JSON.stringify(v)) : { id: '', cliente: ESC.modo === 'cliente' ? ESC.cliente : '', posto: '', funcao: f.cargo || '', tipo: '12x36', horasTrab: 12, horasFolga: 36, inicio: `${amanha}T07:00`, fim: '', ativo: true, obs: '', excecoes: {} };
   escRender();
 }
 function escHtmlForm() {
@@ -13577,10 +13602,10 @@ function escSalvar() {
   const v = Object.assign({}, e, { id: e.id || genId('esc'), cliente: e.cliente.trim().slice(0, 120), posto: String(e.posto || '').trim().slice(0, 80), funcao: String(e.funcao || '').trim().slice(0, 80), obs: String(e.obs || '').slice(0, 200), atualizadoEm: new Date().toISOString() });
   f.escalas = (f.escalas || []).filter((x) => x.id !== v.id).concat([v]);
   if (!escGravar(f)) return;
-  ESC.ed = null; escRender(); renderCadastroTabela('funcionario');
+  ESC.ed = null; escRender(); escAtualizarTabela();
 }
 function escExcluir(id) {
-  confirmarAcao('Excluir esta escala?', () => { const f = escFunc(ESC.funcId); f.escalas = (f.escalas || []).filter((x) => x.id !== id); if (escGravar(f)) { ESC.ed = null; escRender(); renderCadastroTabela('funcionario'); } }, 'Escala');
+  confirmarAcao('Excluir esta escala?', () => { const f = escFunc(ESC.funcId); f.escalas = (f.escalas || []).filter((x) => x.id !== id); if (escGravar(f)) { ESC.ed = null; escRender(); escAtualizarTabela(); } }, 'Escala');
 }
 // plantões de um vínculo no mês, com as exceções
 function escHtmlPlantoes(f, v) {
@@ -13604,14 +13629,14 @@ function escMarcar(vincId, data, valor) {
 }
 
 // ---------- escala do profissional (para mandar no WhatsApp) ----------
+// v163: folga, falta, férias e troca ficam fora da mensagem e do PDF (só os dias de trabalho).
 function escDoProfissional(f, mes) {
   return (f.escalas || []).flatMap((v) => escPlantoes(v, mes).map((p) => Object.assign(p, { v }))).sort((a, b) => a.inicio - b.inicio);
 }
 function escTextoWhats(f, mes) {
-  const pl = escDoProfissional(f, mes);
-  const empresa = (PERFIL_DATA && (PERFIL_DATA.nomeFantasia || PERFIL_DATA.nomeEmpresa)) || '';
-  const linhas = pl.map((p) => `• ${escDia(p.data)} ${formatDatePt(p.data).slice(0, 5)} · ${escHorario(p)} · ${p.v.cliente}${p.v.posto ? ' (' + p.v.posto + ')' : ''}${p.excecao ? ' — ' + ESC_EXCECOES[p.excecao].toUpperCase() : ''}`);
-  return `Olá, ${String(f.nome || '').split(' ')[0]}! Segue a sua escala de ${finNomeMes(mes)}${empresa ? ' (' + empresa + ')' : ''}:\n\n${linhas.join('\n') || 'Sem plantões neste mês.'}\n\nTotal: ${pl.filter((p) => !p.excecao).length} plantão(ões). Qualquer dúvida, me chama.`;
+  const pl = escDoProfissional(f, mes).filter((p) => !p.excecao);
+  const linhas = pl.map((p) => `• ${escDia(p.data)} ${formatDatePt(p.data).slice(0, 5)} · ${escHorario(p)} · ${p.v.cliente}${p.v.posto ? ' (' + p.v.posto + ')' : ''}`);
+  return `Olá, ${String(f.nome || '').trim().split(' ')[0]}! Aqui está sua escala para o mês de ${finNomeMes(mes).replace(' de ', ' ')}. Verifique e nos confirme se tem disponibilidade de fazer a cobertura nessas datas:\n\n${linhas.join('\n') || 'Sem plantões neste mês.'}\n\nTotal: ${pl.length} plantão(ões). Qualquer dúvida, entre em contato com o responsável administrativo.`;
 }
 function escAbrirProfissional(funcId) {
   escIniciar();
@@ -13619,81 +13644,271 @@ function escAbrirProfissional(funcId) {
   const funcs = escFuncs().filter((f) => (f.escalas || []).length);
   const f = escFunc(funcId) || funcs[0];
   const ov = srvGarantirModal();
-  if (!f) { ov.innerHTML = `<div class="modal kb-modal" style="max-width:520px;"><div class="modal-header"><h2>Escala do profissional</h2><button type="button" class="close-btn" onclick="srvFecharModal()">✕</button></div><p class="kb-vazio">Nenhum funcionário com escala ainda. Abra um funcionário → Escalas → "Vincular a um cliente".</p></div>`; openModal('modal-srv'); return; }
-  const pl = escDoProfissional(f, ESC.mes);
+  if (!f) { ov.innerHTML = `<div class="modal kb-modal" style="max-width:520px;"><div class="modal-header"><h2>Escala do profissional</h2><button type="button" class="close-btn" onclick="srvFecharModal()">✕</button></div><p class="kb-vazio">Nenhum funcionário com escala ainda. Abra um funcionário → Escalas → "Vincular a um cliente", ou um cliente → "Escala".</p></div>`; openModal('modal-srv'); return; }
+  const pl = escDoProfissional(f, ESC.mes).filter((p) => !p.excecao);
   const num = atdWaNumero(f.telefone);
   const texto = escTextoWhats(f, ESC.mes);
+  const fid = escapeParaOnclick(f.id);
   ov.innerHTML = `<div class="modal kb-modal" style="max-width:640px;" role="dialog" aria-modal="true"><div class="modal-header"><h2>Escala do profissional</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal()">✕</button></div>
     <div class="cw-grade2"><div class="field"><label>Profissional</label><select class="srv-select" onchange="escAbrirProfissional(this.value)">${funcs.map((x) => `<option value="${escapeHtml(x.id)}" ${x.id === f.id ? 'selected' : ''}>${escapeHtml(x.nome)}</option>`).join('')}</select></div>
-      <div class="field"><label>Mês</label><div class="esc-mes"><button type="button" class="btn btn-small" onclick="ESC.mes = finSomarMeses(ESC.mes, -1); escAbrirProfissional('${escapeParaOnclick(f.id)}')">‹</button><b>${escapeHtml(finNomeMes(ESC.mes))}</b><button type="button" class="btn btn-small" onclick="ESC.mes = finSomarMeses(ESC.mes, 1); escAbrirProfissional('${escapeParaOnclick(f.id)}')">›</button></div></div></div>
+      <div class="field"><label>Mês</label><div class="esc-mes"><button type="button" class="btn btn-small" aria-label="Mês anterior" onclick="ESC.mes = finSomarMeses(ESC.mes, -1); escAbrirProfissional('${fid}')">‹</button><b>${escapeHtml(finNomeMes(ESC.mes))}</b><button type="button" class="btn btn-small" aria-label="Próximo mês" onclick="ESC.mes = finSomarMeses(ESC.mes, 1); escAbrirProfissional('${fid}')">›</button></div></div></div>
     <div class="esc-prof">${[f.cargo, f.telefone, f.cpf ? 'CPF ' + f.cpf : '', f.email].filter(Boolean).map(escapeHtml).join(' · ')}</div>
-    ${pl.length ? `<div class="table-scroll"><table><thead><tr><th>Dia</th><th>Horário</th><th>Cliente</th></tr></thead><tbody>${pl.map((p) => `<tr class="${p.excecao ? 'esc-exc' : ''}"><td><b>${escDia(p.data)}</b> ${escapeHtml(formatDatePt(p.data))}</td><td>${escapeHtml(escHorario(p))}</td><td>${escapeHtml(p.v.cliente)}${p.v.posto ? ' · ' + escapeHtml(p.v.posto) : ''}${p.excecao ? ` <span class="badge badge-warning">${ESC_EXCECOES[p.excecao]}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="kb-vazio">Sem plantões neste mês.</p>'}
-    <div class="field full"><label>Mensagem</label><textarea id="esc-msg" rows="6" readonly>${escapeHtml(texto)}</textarea></div>
-    <div class="cfg-modal-rodape"><button type="button" class="btn" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('esc-msg').value).then(() => avisar('Mensagem copiada.', 'Escala'))">${ic('copiar', 'ic-herda')} Copiar</button><span class="kb-espaco"></span>
-      ${num ? `<a class="btn btn-primary sis-whats-btn" href="https://wa.me/${num}?text=${encodeURIComponent(texto)}" target="_blank" rel="noopener">${ic('conversa', 'ic-herda')} Mandar no WhatsApp</a>` : '<span class="kb-vazio-mini">Sem telefone no cadastro do funcionário.</span>'}</div></div>`;
+    ${pl.length ? `<div class="table-scroll"><table><thead><tr><th>Dia</th><th>Horário</th><th>Cliente</th></tr></thead><tbody>${pl.map((p) => `<tr><td data-label="Dia"><b>${escDia(p.data)}</b> ${escapeHtml(formatDatePt(p.data))}</td><td data-label="Horário">${escapeHtml(escHorario(p))}</td><td data-label="Cliente">${escapeHtml(p.v.cliente)}${p.v.posto ? ' · ' + escapeHtml(p.v.posto) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="kb-vazio">Sem plantões neste mês.</p>'}
+    <div class="field full"><label for="esc-msg">Mensagem</label><textarea id="esc-msg" rows="7" readonly>${escapeHtml(texto)}</textarea></div>
+    <div class="cfg-modal-rodape"><button type="button" class="btn" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('esc-msg').value).then(() => avisar('Mensagem copiada.', 'Escala'))">${ic('copiar', 'ic-herda')} Copiar</button><button type="button" class="btn" onclick="escPdfProfissional('${fid}', ESC.mes)" ${pl.length ? '' : 'disabled'}>${ic('baixar', 'ic-herda')} Baixar PDF</button><span class="kb-espaco"></span>
+      ${num ? `<a class="btn btn-primary sis-whats-btn" href="https://wa.me/${num}?text=${encodeURIComponent(texto)}" target="_blank" rel="noopener">${ic('conversa', 'ic-herda')} Mandar no WhatsApp</a>` : '<span class="kb-vazio-mini">Sem telefone no cadastro do funcionário.</span>'}</div>
+    <p class="kb-vazio-mini">O WhatsApp não aceita anexo pelo link: baixe o PDF e anexe na conversa.</p></div>`;
   openModal('modal-srv');
 }
 
-// ---------- escala do cliente (PDF) ----------
+// ---------- escala do cliente (v163) ----------
+// Vários funcionários num cliente. O ciclo de cada um (12x36, 24x48...) preenche o mês; um clique no dia ajusta:
+// tirar (folga no ciclo / apaga o dia avulso), trocar (tira um e coloca outro no mesmo horário) e colocar (dia avulso).
+// Tudo fica no cadastro do funcionário (funcionario.escalas), o mesmo lugar da escala feita pelo funcionário.
+function escCliNomes(cliente) {
+  const n = lpcNorm(cliente), nomes = new Set([n]);
+  (typeof CLIENTES_FORN_DATA !== 'undefined' ? CLIENTES_FORN_DATA : []).forEach((c) => { if (c && [c.fantasia, c.nome].some((x) => x && lpcNorm(x) === n)) [c.fantasia, c.nome].forEach((x) => { if (x) nomes.add(lpcNorm(x)); }); });
+  return nomes;
+}
+function escVincDoCliente(v, nomes) { return !!v && nomes.has(lpcNorm(v.cliente)); }
+// funcionários do cliente: os ligados na ficha ("Clientes que atende") e os que já têm escala nele
+function escCliFuncs(cliente) {
+  const nomes = escCliNomes(cliente);
+  return escFuncs().filter((f) => finClientesDoFuncionario(f).some((c) => nomes.has(lpcNorm(c))) || (f.escalas || []).some((v) => escVincDoCliente(v, nomes))).sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || '')));
+}
 function escDoCliente(cliente, mes) {
-  const n = ttSemAcento(cliente);
-  return escFuncs().flatMap((f) => (f.escalas || []).filter((v) => ttSemAcento(v.cliente) === n).flatMap((v) => escPlantoes(v, mes).map((p) => Object.assign(p, { v, f })))).sort((a, b) => a.inicio - b.inicio);
+  const nomes = escCliNomes(cliente);
+  return escFuncs().flatMap((f) => (f.escalas || []).filter((v) => escVincDoCliente(v, nomes)).flatMap((v) => escPlantoes(v, mes).map((p) => Object.assign(p, { v, f })))).sort((a, b) => a.inicio - b.inicio || String(a.f.nome || '').localeCompare(String(b.f.nome || '')));
+}
+function escCliLista() {
+  const s = new Map();
+  const add = (n) => { const t = String(n || '').trim(); if (t && !s.has(lpcNorm(t))) s.set(lpcNorm(t), t); };
+  (typeof CLIENTES_FORN_DATA !== 'undefined' ? CLIENTES_FORN_DATA : []).filter((c) => c && c.tipoCadastro !== 'fornecedor').forEach((c) => add(c.fantasia || c.nome));
+  escFuncs().forEach((f) => { finClientesDoFuncionario(f).forEach(add); (f.escalas || []).forEach((v) => add(v.cliente)); });
+  return Array.from(s.values()).sort((a, b) => a.localeCompare(b));
 }
 function escAbrirCliente(cliente) {
   escIniciar();
+  ESC.modo = 'cliente'; ESC.ed = null; ESC.vincId = ''; ESC.dia = '';
   ESC.mes = ESC.mes || isoHoje().slice(0, 7);
-  const clientes = Array.from(new Set(escFuncs().flatMap((f) => (f.escalas || []).map((v) => v.cliente)))).sort((a, b) => a.localeCompare(b));
-  const c = cliente || clientes[0];
-  const ov = srvGarantirModal();
-  if (!c) { ov.innerHTML = `<div class="modal kb-modal" style="max-width:520px;"><div class="modal-header"><h2>Escala do cliente</h2><button type="button" class="close-btn" onclick="srvFecharModal()">✕</button></div><p class="kb-vazio">Nenhuma escala ainda. Abra um funcionário → Escalas → "Vincular a um cliente".</p></div>`; openModal('modal-srv'); return; }
-  const pl = escDoCliente(c, ESC.mes);
-  const porDia = {};
-  pl.forEach((p) => { (porDia[p.data] = porDia[p.data] || []).push(p); });
-  ov.innerHTML = `<div class="modal kb-modal" style="max-width:700px;" role="dialog" aria-modal="true"><div class="modal-header"><h2>Escala do cliente</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal()">✕</button></div>
-    <div class="cw-grade2"><div class="field"><label>Cliente</label><select class="srv-select" onchange="escAbrirCliente(this.value)">${clientes.map((x) => `<option ${x === c ? 'selected' : ''}>${escapeHtml(x)}</option>`).join('')}</select></div>
-      <div class="field"><label>Mês</label><div class="esc-mes"><button type="button" class="btn btn-small" onclick="ESC.mes = finSomarMeses(ESC.mes, -1); escAbrirCliente('${escapeParaOnclick(c)}')">‹</button><b>${escapeHtml(finNomeMes(ESC.mes))}</b><button type="button" class="btn btn-small" onclick="ESC.mes = finSomarMeses(ESC.mes, 1); escAbrirCliente('${escapeParaOnclick(c)}')">›</button></div></div></div>
-    ${pl.length ? `<div class="table-scroll" style="max-height:52vh;"><table><thead><tr><th>Dia</th><th>Profissional</th><th>Horário</th><th>Posto</th></tr></thead><tbody>${Object.keys(porDia).sort().map((d) => porDia[d].map((p, i) => `<tr class="${p.excecao ? 'esc-exc' : ''}">${i === 0 ? `<td rowspan="${porDia[d].length}"><b>${escDia(d)}</b> ${escapeHtml(formatDatePt(d))}</td>` : ''}<td>${escapeHtml(p.f.nome)}${p.excecao ? ` <span class="badge badge-warning">${ESC_EXCECOES[p.excecao]}</span>` : ''}</td><td>${escapeHtml(escHorario(p))}</td><td>${escapeHtml(p.v.posto || p.v.funcao || '—')}</td></tr>`).join('')).join('')}</tbody></table></div>` : '<p class="kb-vazio">Sem plantões neste mês.</p>'}
-    <div class="cfg-modal-rodape"><span class="kb-espaco"></span><button type="button" class="btn btn-primary" onclick="escPdfCliente('${escapeParaOnclick(c)}', ESC.mes)" ${pl.length ? '' : 'disabled'}>${ic('baixar', 'ic-herda')} Baixar PDF</button></div></div>`;
+  ESC.cliente = String(cliente || ESC.cliente || '').trim() || escCliLista()[0] || '';
+  escCliRender();
   openModal('modal-srv');
 }
-async function escPdfCliente(cliente, mes) {
-  if (!window.jspdf || !window.jspdf.jsPDF) { avisar('O gerador de PDF ainda está carregando. Tente de novo em instantes.'); return; }
-  const pl = escDoCliente(cliente, mes);
+function escAbrirClienteFicha(id) {
+  const c = (typeof CLIENTES_FORN_DATA !== 'undefined' ? CLIENTES_FORN_DATA : []).find((x) => x.id === id);
+  if (!c) return;
+  if (document.getElementById('modal-cliente-forn-detalhe')) closeModal('modal-cliente-forn-detalhe');
+  escAbrirCliente(c.fantasia || c.nome);
+}
+function escPodeEditar() { return !FIREBASE_PRONTO || !TENANT_ID || nivelPodeOperar(); }
+// as 5 ou 6 semanas do mês, de segunda a domingo (null = dia de outro mês)
+function escSemanas(mes) {
+  const [a, m] = mes.split('-').map(Number);
+  const dias = new Date(a, m, 0).getDate(), primeiro = (new Date(a, m - 1, 1).getDay() + 6) % 7;
+  const cel = Array(primeiro).fill(null).concat(Array.from({ length: dias }, (_, i) => `${mes}-${String(i + 1).padStart(2, '0')}`));
+  while (cel.length % 7) cel.push(null);
+  const sem = [];
+  for (let i = 0; i < cel.length; i += 7) sem.push(cel.slice(i, i + 7));
+  return sem;
+}
+const ESC_SEMANA = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+const escHorarioCurto = (p) => `${escHH(p.inicio)} - ${escHH(p.fim)}`;
+function escCliRender() {
+  const ov = srvGarantirModal();
+  const c = ESC.cliente;
+  const lista = escCliLista();
+  if (!c) { ov.innerHTML = `<div class="modal kb-modal" style="max-width:520px;"><div class="modal-header"><h2>Escala do cliente</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal()">✕</button></div><p class="kb-vazio">Nenhum cliente cadastrado ainda. Cadastre o cliente em Clientes e Fornecedores e ligue os funcionários a ele (ficha do funcionário → "Clientes que atende").</p></div>`; return; }
+  const pode = escPodeEditar();
+  const funcs = escCliFuncs(c), nomes = escCliNomes(c);
+  const pl = escDoCliente(c, ESC.mes), ativos = pl.filter((p) => !p.excecao);
+  const porDia = {};
+  ativos.forEach((p) => { (porDia[p.data] = porDia[p.data] || []).push(p); });
+  const ce = escapeParaOnclick(c);
+  const linhasFunc = funcs.map((f) => {
+    const vs = (f.escalas || []).filter((v) => escVincDoCliente(v, nomes));
+    const ciclos = vs.filter((v) => v.tipo !== 'avulso');
+    const fid = escapeParaOnclick(f.id);
+    const n = ativos.filter((p) => p.f.id === f.id).length;
+    return `<div class="pgx-item escc-func"><div class="pgx-txt"><strong>${escapeHtml(f.nome || '')}</strong>
+      <span style="color:var(--text-soft);">${ciclos.length ? ciclos.map((v) => escapeHtml(escNomeTipo(v)) + (v.ativo === false ? ' (pausado)' : '') + (v.inicio ? ' · desde ' + escapeHtml(formatDatePt(String(v.inicio).slice(0, 10))) + ' ' + escapeHtml(String(v.inicio).slice(11, 16)) : '')).join(' · ') : 'Sem plantão definido'}</span>
+      <small>${n} plantão(ões) em ${escapeHtml(finNomeMes(ESC.mes))}</small></div>
+      <div class="pgx-acoes">${pode ? (ciclos.length ? ciclos.map((v) => `<button type="button" class="btn btn-small" onclick="ESC.funcId='${fid}'; escEditar('${escapeParaOnclick(v.id)}')">${ic('lapis', 'ic-herda')} Editar plantão</button>`).join('') : `<button type="button" class="btn btn-small btn-primary" onclick="ESC.funcId='${fid}'; escEditar('')">${ic('mais', 'ic-herda')} Definir plantão</button>`) : ''}</div></div>`;
+  }).join('');
+  const sem = escSemanas(ESC.mes);
+  const grade = `<div class="escc-grade" role="grid" aria-label="Calendário de ${escapeHtml(finNomeMes(ESC.mes))}">
+    ${ESC_SEMANA.map((d) => `<div class="escc-sem" role="columnheader">${d}</div>`).join('')}
+    ${sem.flat().map((d, i) => {
+      if (!d) return '<div class="escc-dia escc-fora" aria-hidden="true"></div>';
+      const ps = porDia[d] || [];
+      const de = d === ESC.dia ? ' escc-sel' : '';
+      return `<div class="escc-dia${de}${d === isoHoje() ? ' escc-hoje' : ''}" role="gridcell"><button type="button" class="escc-dia-btn" data-dia="${d}" onclick="escCliDia('${d}')" aria-label="${ESC_SEMANA[i % 7]} ${Number(d.slice(8))}: ${ps.length} plantão(ões)${pode ? '. Ajustar este dia' : ''}">
+        <span class="escc-num"><b>${Number(d.slice(8))}</b><span class="escc-semnome">${ESC_SEMANA[i % 7]}</span>${ps.length ? `<small>(${ps.length} ${ps.length === 1 ? 'plantão' : 'plantões'})</small>` : ''}</span>
+        ${ps.map((p) => `<span class="escc-card${p.extra ? ' escc-extra' : ''}"><span class="escc-nome">${escapeHtml(p.f.nome || '')}</span><span class="escc-hora">${ic('relogio', 'ic-herda')} ${escapeHtml(escHorarioCurto(p))}</span></span>`).join('')}
+      </button></div>`;
+    }).join('')}</div>`;
+  ov.innerHTML = `<div class="modal kb-modal escc-modal" style="max-width:1100px;" role="dialog" aria-modal="true" aria-labelledby="escc-titulo" id="escc-tela"><div class="modal-header"><h2 id="escc-titulo">Escala do cliente · ${escapeHtml(c)}</h2><button type="button" class="close-btn" aria-label="Fechar" onclick="srvFecharModal()">✕</button></div>
+    <div class="cw-grade2"><div class="field"><label for="escc-cli">Cliente</label><select id="escc-cli" class="srv-select" onchange="escAbrirCliente(this.value)">${(lista.some((x) => lpcNorm(x) === lpcNorm(c)) ? lista : [c].concat(lista)).map((x) => `<option ${lpcNorm(x) === lpcNorm(c) ? 'selected' : ''}>${escapeHtml(x)}</option>`).join('')}</select></div>
+      <div class="field"><label>Mês</label><div class="esc-mes"><button type="button" class="btn btn-small" aria-label="Mês anterior" onclick="ESC.mes = finSomarMeses(ESC.mes, -1); ESC.dia=''; escCliRender()">‹</button><b>${escapeHtml(finNomeMes(ESC.mes))}</b><button type="button" class="btn btn-small" aria-label="Próximo mês" onclick="ESC.mes = finSomarMeses(ESC.mes, 1); ESC.dia=''; escCliRender()">›</button></div></div></div>
+    <h3 class="escc-sub">Funcionários deste cliente</h3>
+    ${funcs.length ? `<div class="pgx-lista">${linhasFunc}</div>` : `<p class="kb-vazio-mini">Nenhum funcionário ligado a ${escapeHtml(c)}. Na ficha do funcionário (Cadastros → Funcionários), coloque ${escapeHtml(c)} em "Clientes que atende".</p>`}
+    ${ESC.dia ? escCliHtmlDia(c) : ''}
+    <h3 class="escc-sub">Calendário · ${ativos.length} plantão(ões)${pode ? ' <small>— clique num dia para ajustar</small>' : ''}</h3>
+    ${grade}
+    <div class="cfg-modal-rodape"><span class="kb-espaco"></span><button type="button" class="btn btn-primary" onclick="escPdfCliente('${ce}', ESC.mes)" ${ativos.length ? '' : 'disabled'}>${ic('baixar', 'ic-herda')} Baixar PDF</button></div></div>`;
+  if (ESC.dia) { const el = document.getElementById('escc-dia-painel'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
+}
+function escCliDia(d) { ESC.dia = ESC.dia === d ? '' : d; escCliRender(); }
+// o painel do dia: quem trabalha, quem foi tirado, e colocar alguém
+function escCliHtmlDia(c) {
+  const d = ESC.dia, pode = escPodeEditar();
+  const pl = escDoCliente(c, d.slice(0, 7)).filter((p) => p.data === d);
+  const ativos = pl.filter((p) => !p.excecao), fora = pl.filter((p) => p.excecao);
+  const funcs = escCliFuncs(c);
+  const opcoes = (excluir) => funcs.filter((f) => f.id !== excluir).map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.nome || '')}</option>`).join('');
+  const ref = ativos[0];
+  const horaPadrao = ref ? escHH(ref.inicio) : '07:00', horasPadrao = ref ? Math.round((ref.fim - ref.inicio) / 3600000) : 12;
+  return `<div class="escc-painel" id="escc-dia-painel" role="region" aria-label="Ajustar o dia ${escapeHtml(formatDatePt(d))}">
+    <div class="fin-painel-cab"><strong>${escDia(d)} ${escapeHtml(formatDatePt(d))}</strong><span class="kb-espaco"></span><button type="button" class="btn btn-small" onclick="ESC.dia=''; escCliRender()">Fechar o dia</button></div>
+    ${ativos.length ? ativos.map((p, i) => `<div class="escc-linha"><span><b>${escapeHtml(p.f.nome || '')}</b> · ${escapeHtml(escHorario(p))}${p.extra ? ' <span class="badge badge-blue">só este dia</span>' : ''}</span>${pode ? `<span class="escc-acoes">
+        <button type="button" class="btn btn-small" onclick="escCliTirar(${i})">Tirar deste dia</button>
+        ${funcs.length > 1 ? `<select class="srv-select esc-sel" aria-label="Trocar ${escapeHtml(p.f.nome || '')} por" onchange="if (this.value) escCliTrocar(${i}, this.value)"><option value="">Trocar por…</option>${opcoes(p.f.id)}</select>` : ''}</span>` : ''}</div>`).join('') : '<p class="kb-vazio-mini">Ninguém trabalha neste dia.</p>'}
+    ${fora.length ? `<p class="kb-vazio-mini">Fora deste dia (não aparece no calendário nem no PDF): ${fora.map((p, i) => `${escapeHtml(p.f.nome || '')} (${escapeHtml(ESC_EXCECOES[p.excecao] || p.excecao)})${pode ? ` <button type="button" class="btn btn-small btn-ghost" onclick="escCliDesfazer(${i})">Voltar a escalar</button>` : ''}`).join(' · ')}</p>` : ''}
+    ${pode && funcs.length ? `<div class="escc-add"><div class="field"><label for="escc-add-func">Colocar neste dia</label><select id="escc-add-func" class="srv-select">${opcoes('')}</select></div>
+      <div class="field"><label for="escc-add-hora">Entrada</label><input id="escc-add-hora" type="time" value="${horaPadrao}"></div>
+      <div class="field"><label for="escc-add-horas">Horas</label><input id="escc-add-horas" type="number" min="1" max="72" value="${horasPadrao}"></div>
+      <button type="button" class="btn btn-primary" onclick="escCliColocar()">${ic('mais', 'ic-herda')} Colocar</button></div>` : ''}
+  </div>`;
+}
+function escCliGravarFunc(f) { return escGravar(f); }
+// acha (ou cria) o vínculo do funcionário com este cliente que recebe os dias avulsos
+function escCliVincAvulso(f, c) {
+  const nomes = escCliNomes(c);
+  let v = (f.escalas || []).find((x) => escVincDoCliente(x, nomes) && x.ativo !== false);
+  if (!v) { v = { id: genId('esc'), cliente: String(c).trim().slice(0, 120), posto: '', funcao: f.cargo || '', tipo: 'avulso', inicio: '', fim: '', ativo: true, obs: '', excecoes: {}, extras: {}, atualizadoEm: new Date().toISOString() }; f.escalas = (f.escalas || []).concat([v]); }
+  return v;
+}
+function escCliPlantoesDia() { const d = ESC.dia; return escDoCliente(ESC.cliente, d.slice(0, 7)).filter((p) => p.data === d); }
+function escCliTirarPlantao(p) {
+  const v = p.v;
+  if (p.extra) { v.extras = Object.assign({}, v.extras || {}); delete v.extras[p.data]; }
+  else { v.excecoes = Object.assign({}, v.excecoes || {}); v.excecoes[p.data] = 'folga'; }
+  v.atualizadoEm = new Date().toISOString();
+}
+function escCliPorExtra(f, c, d, hora, horas) {
+  const v = escCliVincAvulso(f, c);
+  v.extras = Object.assign({}, v.extras || {});
+  v.extras[d] = { hora, horas };
+  // se esse dia estava como folga no ciclo dele, volta a valer só o dia avulso
+  if (v.excecoes && v.excecoes[d]) { v.excecoes = Object.assign({}, v.excecoes); delete v.excecoes[d]; }
+  v.atualizadoEm = new Date().toISOString();
+}
+function escCliTirar(i) {
+  if (!exigirPodeOperar('editar escalas')) return;
+  const p = escCliPlantoesDia().filter((x) => !x.excecao)[i];
+  if (!p) return;
+  escCliTirarPlantao(p);
+  if (escCliGravarFunc(p.f)) { escCliRender(); escAtualizarTabela(); }
+}
+function escCliTrocar(i, novoId) {
+  if (!exigirPodeOperar('editar escalas')) return;
+  const p = escCliPlantoesDia().filter((x) => !x.excecao)[i], novo = escFunc(novoId);
+  if (!p || !novo || novo.id === p.f.id) return;
+  const horas = Math.max(1, Math.round((p.fim - p.inicio) / 3600000));
+  escCliTirarPlantao(p);
+  escCliPorExtra(novo, ESC.cliente, p.data, escHH(p.inicio), horas);
+  novo.atualizadoEm = new Date().toISOString();
+  // a lista inteira vai numa gravação só (cada funcionário é um documento; só os dois que mudaram são gravados)
+  if (escCliGravarFunc(p.f)) { escCliRender(); escAtualizarTabela(); }
+}
+function escCliDesfazer(i) {
+  if (!exigirPodeOperar('editar escalas')) return;
+  const p = escCliPlantoesDia().filter((x) => x.excecao)[i];
+  if (!p) return;
+  p.v.excecoes = Object.assign({}, p.v.excecoes || {}); delete p.v.excecoes[p.data];
+  p.v.atualizadoEm = new Date().toISOString();
+  if (escCliGravarFunc(p.f)) { escCliRender(); escAtualizarTabela(); }
+}
+function escCliColocar() {
+  if (!exigirPodeOperar('editar escalas')) return;
+  const f = escFunc((document.getElementById('escc-add-func') || {}).value);
+  const hora = (document.getElementById('escc-add-hora') || {}).value || '';
+  const horas = Number((document.getElementById('escc-add-horas') || {}).value);
+  if (!f) { avisar('Escolha o funcionário.'); return; }
+  if (!/^\d{2}:\d{2}$/.test(hora)) { avisar('Informe a hora de entrada.'); return; }
+  if (!(horas >= 1 && horas <= 72)) { avisar('As horas do plantão vão de 1 a 72.'); return; }
+  if (escCliPlantoesDia().some((p) => !p.excecao && p.f.id === f.id && escHH(p.inicio) === hora)) { avisar(`${f.nome} já está neste dia nesse horário.`); return; }
+  escCliPorExtra(f, ESC.cliente, ESC.dia, hora, horas);
+  if (escCliGravarFunc(f)) { escCliRender(); escAtualizarTabela(); }
+}
+
+// ---------- PDF no modelo de calendário (v163) ----------
+// A4 deitado, uma página: nome (cliente ou funcionário) à esquerda e o mês no meio; Segunda → Domingo na faixa verde;
+// em cada dia, "(N plantões)" e um cartão verde por plantão: "ESCALA REFERENTE AO MÊS", o nome e o horário. Sem logo.
+function escPdfCalendario(titulo, mes, itens, arquivo) {
+  if (!window.jspdf || !window.jspdf.jsPDF) { avisar('O gerador de PDF ainda está carregando. Tente de novo em instantes.'); return false; }
+  const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const W = 297, H = 210, M = 7;
+  const VERDE = [92, 196, 95], CARTAO = [183, 228, 183], LINHA = [120, 120, 120];
+  const caber = (t, larg) => { t = String(t || ''); if (doc.getTextWidth(t) <= larg) return t; while (t.length > 1 && doc.getTextWidth(t + '...') > larg) t = t.slice(0, -1); return t.trimEnd() + '...'; };
+  // cabeçalho
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(20);
+  doc.text(caber(titulo, 90), M + 1, M + 4);
+  doc.setFontSize(11);
+  doc.text(finNomeMes(mes).replace(' de ', ' ').toUpperCase(), W / 2, M + 4, { align: 'center' });
+  const top = M + 7, faixa = 6.5, colW = (W - 2 * M) / 7;
+  doc.setFillColor(...VERDE); doc.rect(M, top, W - 2 * M, faixa, 'F');
+  doc.setFontSize(9); doc.setTextColor(20);
+  ESC_SEMANA.forEach((d, i) => doc.text(d, M + colW * i + colW / 2, top + 4.5, { align: 'center' }));
+  const sem = escSemanas(mes), y0 = top + faixa, linH = (H - M - y0) / sem.length;
+  const porDia = {};
+  itens.forEach((x) => { (porDia[x.data] = porDia[x.data] || []).push(x); });
+  sem.forEach((s, r) => s.forEach((d, c) => {
+    const x = M + c * colW, y = y0 + r * linH;
+    if (!d) { doc.setFillColor(244, 244, 244); doc.rect(x, y, colW, linH, 'F'); }
+    doc.setDrawColor(...LINHA); doc.setLineWidth(0.25); doc.rect(x, y, colW, linH, 'S');
+    if (!d) return;
+    const ps = porDia[d] || [];
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(10);
+    doc.text(String(Number(d.slice(8))), x + 1.6, y + 4.6);
+    if (ps.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(90); doc.text(`(${ps.length} ${ps.length === 1 ? 'plantão' : 'plantões'})`, x + colW - 1.4, y + 4.2, { align: 'right' }); }
+    const areaY = y + 6.2, areaH = linH - 7.4, gap = 1;
+    let mostrar = ps.length, h = ps.length ? (areaH - gap * (ps.length - 1)) / ps.length : 0;
+    if (h > 13) h = 13;
+    if (ps.length && h < 6) { mostrar = Math.max(1, Math.floor((areaH - 3.5 + gap) / (6 + gap))); h = 6; }
+    for (let k = 0; k < mostrar; k++) {
+      const p = ps[k], cy = areaY + k * (h + gap), cx = x + 1.2, cw = colW - 2.4;
+      doc.setFillColor(...CARTAO); doc.roundedRect(cx, cy, cw, h, 1.2, 1.2, 'F');
+      const esc = Math.min(1, h / 13);
+      doc.setTextColor(25);
+      if (h >= 9) { doc.setFont('helvetica', 'bold'); doc.setFontSize(4.6); doc.text('ESCALA REFERENTE AO MÊS', cx + 1.4, cy + 2.6 * esc + 0.6); }
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(Math.max(5.5, 7.2 * esc));
+      const yNome = h >= 9 ? cy + h * 0.55 : cy + h * 0.42;
+      doc.text(caber(p.nome, cw - 2.8), cx + 1.4, yNome);
+      // relógio + horário
+      const yHora = h >= 9 ? cy + h - 1.9 : cy + h - 1.2, rr = Math.max(0.8, 1.15 * esc);
+      doc.setDrawColor(40); doc.setLineWidth(0.22); doc.circle(cx + 1.4 + rr, yHora - rr * 0.8, rr, 'S');
+      doc.line(cx + 1.4 + rr, yHora - rr * 0.8, cx + 1.4 + rr, yHora - rr * 1.5); doc.line(cx + 1.4 + rr, yHora - rr * 0.8, cx + 1.4 + rr * 1.6, yHora - rr * 0.8);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(Math.max(5.5, 7 * esc));
+      doc.text(p.horario, cx + 1.4 + rr * 2 + 1.2, yHora);
+    }
+    if (mostrar < ps.length) { doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(60); doc.text(`+${ps.length - mostrar} plantão(ões)`, x + colW / 2, y + linH - 1.6, { align: 'center' }); }
+  }));
+  doc.save(String(arquivo).replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf');
+  return true;
+}
+function escPdfCliente(cliente, mes) {
+  const pl = escDoCliente(cliente, mes).filter((p) => !p.excecao);
   if (!pl.length) { avisar('Sem plantões neste mês para esse cliente.'); return; }
-  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
-  const W = 210, M = 14;
-  const empresa = (PERFIL_DATA && (PERFIL_DATA.nomeFantasia || PERFIL_DATA.nomeEmpresa)) || '';
-  // logo da empresa (se der para carregar)
-  let y = 16;
-  const logo = PERFIL_DATA && PERFIL_DATA.logoUrl;
-  if (logo) {
-    try {
-      const img = await new Promise((ok, erro) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = erro; i.src = logo; setTimeout(erro, 4000); });
-      const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight; cv.getContext('2d').drawImage(img, 0, 0);
-      const h = 14, w = Math.min(40, (img.naturalWidth / img.naturalHeight) * h);
-      doc.addImage(cv.toDataURL('image/png'), 'PNG', M, 10, w, h); y = 30;
-    } catch (e) { /* sem logo */ }
-  }
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text(`Escala de plantões · ${finNomeMes(mes)}`, M, y);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(90); doc.text(`Cliente: ${cliente}${empresa ? '   ·   ' + empresa : ''}`, M, y + 7); doc.setTextColor(0);
-  y += 16;
-  const col = [M, M + 32, M + 100, M + 140];
-  const cab = () => { doc.setFillColor(235, 240, 233); doc.rect(M, y - 5, W - 2 * M, 8, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); ['Dia', 'Profissional', 'Horário', 'Posto / função'].forEach((t, i) => doc.text(t, col[i] + 1, y)); doc.setFont('helvetica', 'normal'); y += 8; };
-  cab();
-  let ultimo = '';
-  pl.forEach((p) => {
-    if (y > 280) { doc.addPage(); y = 18; cab(); ultimo = ''; }
-    if (p.data !== ultimo) { doc.setDrawColor(220); doc.line(M, y - 5, W - M, y - 5); doc.setFont('helvetica', 'bold'); doc.text(`${escDia(p.data)} ${formatDatePt(p.data).slice(0, 5)}`, col[0] + 1, y); doc.setFont('helvetica', 'normal'); ultimo = p.data; }
-    doc.setTextColor(p.excecao ? 160 : 0);
-    doc.text(String(p.f.nome || '').slice(0, 34) + (p.excecao ? ` (${ESC_EXCECOES[p.excecao]})` : ''), col[1] + 1, y);
-    doc.text(escHorario(p), col[2] + 1, y);
-    doc.text(String(p.v.posto || p.v.funcao || '—').slice(0, 26), col[3] + 1, y);
-    doc.setTextColor(0);
-    y += 7;
-  });
-  doc.setFontSize(8); doc.setTextColor(140); doc.text(`Gerado em ${new Date().toLocaleString('pt-BR')}`, M, 290);
-  const arq = `Escala ${cliente} ${mes}.pdf`.replace(/[\\/:*?"<>|]+/g, ' ');
-  doc.save(arq);
+  escPdfCalendario(cliente, mes, pl.map((p) => ({ data: p.data, nome: p.f.nome, horario: escHorarioCurto(p) })), `Escala ${cliente} ${mes}`);
+}
+function escPdfProfissional(funcId, mes) {
+  const f = escFunc(funcId);
+  if (!f) return;
+  const pl = escDoProfissional(f, mes).filter((p) => !p.excecao);
+  if (!pl.length) { avisar('Sem plantões neste mês para esse funcionário.'); return; }
+  // no PDF do funcionário o nome dele vai no topo; em cada cartão vai o cliente
+  escPdfCalendario(f.nome, mes, pl.map((p) => ({ data: p.data, nome: p.v.cliente + (p.v.posto ? ' · ' + p.v.posto : ''), horario: escHorarioCurto(p) })), `Escala ${f.nome} ${mes}`);
 }
 function escAcoes(item) {
   const id = escapeParaOnclick(item.id), n = (item.escalas || []).length;
@@ -24768,7 +24983,7 @@ function renderClientesFornTabela(dadosParaExibir) {
       <td data-label="Cidade/UF">${escapeHtml(c.cidade || '—')}${c.estado ? '/' + escapeHtml(c.estado) : ''}</td>
       <td data-label="Telefone">${escapeHtml(c.telefone1 || c.whatsapp || '—')}</td>
       <td data-label="Tipo">${tipoBadge}</td>
-      <td class="cad-acoes"><button class="btn btn-small btn-ghost" onclick="abrirClienteFornDetalhe('${c.id}')">Ver</button></td>
+      <td class="cad-acoes">${c.tipoCadastro !== 'fornecedor' ? `<button class="btn btn-small btn-ghost" onclick="event.stopPropagation(); escAbrirClienteFicha('${escapeParaOnclick(c.id)}')">${ic('calendario', 'ic-herda')} Escala</button>` : ''}<button class="btn btn-small btn-ghost" onclick="abrirClienteFornDetalhe('${c.id}')">Ver</button></td>
     </tr>`;
   }).join('');
 }
@@ -25192,7 +25407,7 @@ function renderClienteFornDetalheModal() {
   document.getElementById('cliente-forn-detalhe-campos').innerHTML = renderFichaCampos(CLIENTE_FORN_FIELDS, c, CLIENTE_FORN_MODO_EDICAO);
   document.getElementById('cliente-forn-detalhe-acoes').innerHTML = CLIENTE_FORN_MODO_EDICAO
     ? `<button type="button" class="btn" onclick="cancelarEdicaoClienteForn()">Cancelar</button><button type="button" class="btn btn-primary" onclick="salvarClienteFornDetalhe()">Salvar</button>`
-    : `<button type="button" class="btn" style="margin-right:auto; color:var(--danger); border-color:var(--danger);" onclick="excluirClienteForn('${c.id}')">Excluir</button><button type="button" class="btn" onclick="exportarDadosClienteLGPD('${c.id}')">Exportar dados (LGPD)</button><button type="button" class="btn" onclick="closeModal('modal-cliente-forn-detalhe')">Fechar</button><button type="button" class="btn btn-primary" onclick="entrarModoEdicaoClienteForn()">Editar</button>`;
+    : `<button type="button" class="btn" style="margin-right:auto; color:var(--danger); border-color:var(--danger);" onclick="excluirClienteForn('${c.id}')">Excluir</button>${c.tipoCadastro !== 'fornecedor' ? `<button type="button" class="btn" onclick="escAbrirClienteFicha('${escapeParaOnclick(c.id)}')">${ic('calendario', 'ic-herda')} Escala</button>` : ''}<button type="button" class="btn" onclick="exportarDadosClienteLGPD('${c.id}')">Exportar dados (LGPD)</button><button type="button" class="btn" onclick="closeModal('modal-cliente-forn-detalhe')">Fechar</button><button type="button" class="btn btn-primary" onclick="entrarModoEdicaoClienteForn()">Editar</button>`;
 }
 
 // Portabilidade de dados (LGPD, Art. 18, inciso V) — baixa tudo que o

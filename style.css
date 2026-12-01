@@ -6959,3 +6959,41 @@ body:has(main.pg-est) #modal-srv td[style*="color:var(--success)"], body:has(mai
 /* formulário de despesa: saída de funcionário */
 .fin-func .fin-seg { margin-bottom: 10px; }
 .fin-func-adiantado { margin: 6px 0 0; }
+
+/* ===== v163: escala do cliente (calendário do mês, ajuste por dia) ===== */
+.escc-sub { font-size: 14px; margin: 16px 0 8px; }
+.escc-sub small { font-weight: 400; color: var(--text-soft); }
+.escc-grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.escc-sem { background: #5cc45f; color: #10240f; font-weight: 700; font-size: 12px; text-align: center; padding: 5px 2px; }
+.escc-dia { min-height: 92px; border-top: 1px solid var(--border); border-left: 1px solid var(--border); min-width: 0; }
+.escc-dia:nth-child(7n + 1) { border-left: 0; }
+.escc-fora { background: var(--bg-soft, rgba(127, 127, 127, .08)); }
+.escc-dia-btn { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; width: 100%; height: 100%; padding: 5px; cursor: pointer; color: var(--text); }
+.escc-dia-btn:hover { background: rgba(92, 196, 95, .08); }
+.escc-dia-btn:focus-visible { outline: 2px solid var(--blue-strong); outline-offset: -2px; }
+.escc-sel .escc-dia-btn { background: rgba(92, 196, 95, .16); box-shadow: inset 0 0 0 2px #3fa443; }
+.escc-hoje .escc-num b { text-decoration: underline; }
+.escc-num { display: flex; align-items: baseline; gap: 6px; font-size: 13px; }
+.escc-num small { margin-left: auto; font-size: 10px; color: var(--text-soft); white-space: nowrap; }
+.escc-semnome { display: none; }
+.escc-card { display: flex; flex-direction: column; background: #b7e4b7; color: #12301a; border-radius: 6px; padding: 3px 5px; font-size: 11px; line-height: 1.25; min-width: 0; }
+.escc-card.escc-extra { box-shadow: inset 3px 0 0 #3fa443; }
+.escc-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.escc-hora { display: inline-flex; align-items: center; gap: 3px; font-weight: 700; white-space: nowrap; }
+.escc-hora .ic { width: 11px; height: 11px; }
+.escc-painel { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 12px 0; background: var(--card-bg, transparent); }
+.escc-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.escc-acoes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.escc-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.escc-add .field { margin: 0; min-width: 0; }
+.escc-add .field:first-child { flex: 1 1 180px; }
+.escc-add input[type="number"] { width: 80px; }
+.escc-func .pgx-txt small { color: var(--text-soft); }
+@media (max-width: 760px) {
+  .escc-grade { grid-template-columns: 1fr; }
+  .escc-sem, .escc-fora { display: none; }
+  .escc-dia { min-height: 0; border-left: 0; }
+  .escc-semnome { display: inline; color: var(--text-soft); font-size: 12px; }
+  .escc-dia-btn { flex-direction: column; }
+  .escc-acoes, .escc-acoes select { width: 100%; }
+}

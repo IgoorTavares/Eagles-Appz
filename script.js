@@ -1196,7 +1196,6 @@ async function cloudGetForce(key, fallback) {
 
 let TENANT_ID = null;
 let TENANT_ASSINATURA = null;
-let TENANT_MODULOS = null; // módulos extras ligados pelo Super Admin (ex.: { investimentos: true })
 let TENANT_PLANO = null; // 'erp' | 'crm' | 'ambos' — controla quais ferramentas aparecem
 let USUARIO_ROLE = null;
 let USUARIO_NOME = null;
@@ -1272,7 +1271,6 @@ async function resolverTenantDoUsuario(user) {
       if (TENANT_ID) {
         const tenantSnapSA = await firestoreDb.collection('tenants').doc(TENANT_ID).get();
         TENANT_PLANO = tenantSnapSA.exists ? (tenantSnapSA.data().plano || 'erp') : 'erp';
-        TENANT_MODULOS = tenantSnapSA.exists ? (tenantSnapSA.data().modulos || null) : null;
       }
       return true;
     }
@@ -1296,7 +1294,6 @@ async function resolverTenantDoUsuario(user) {
     }
     TENANT_PLANO = tenantSnap.exists ? (tenantSnap.data().plano || 'erp') : 'erp';
     TENANT_ASSINATURA = tenantSnap.exists ? (tenantSnap.data().assinatura || null) : null;
-    TENANT_MODULOS = tenantSnap.exists ? (tenantSnap.data().modulos || null) : null;
     // fora do CRM, avisa quando um cliente responder a aprovação
     setTimeout(() => { try { if (typeof aprVigiaGlobal === 'function') aprVigiaGlobal(); } catch (e) {} }, 2500);
     // segurança das chaves de IA: o Diretor confere UMA vez por sessão se o banco ainda tem chaves antigas e as retira
@@ -1382,7 +1379,6 @@ function aplicarBloqueioFinanceiro(alvo) {
 function aplicarRestricoesDeNivel() {
   if (!FIREBASE_PRONTO || !TENANT_ID || nivelUsuario() === 'superadmin' || nivelUsuario() === 'diretor') return;
   const pagina = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
-  if (pagina === 'investimentos.html') return; // Investimentos decide o próprio acesso (perfil + módulo + liberação do Diretor)
   const paginasFinanceiras = ['index.html', '', 'meu-negocio.html', 'financeiro.html'];
   if (!nivelVeFinanceiro() && paginasFinanceiras.includes(pagina)) {
     aplicarBloqueioFinanceiro(document.querySelector('main.main'));
@@ -6774,27 +6770,12 @@ function selecionarFaviconConfig(input) {
 // nesse sistema — nao é texto generico, cada entrada aqui aconteceu.
 
 const CFG_CHANGELOG = [
-  { data: '27/11/2026 · Investimentos: fundos, renda fixa e mercados internacionais', itens: [
-    { titulo: 'Fundos de investimento (CVM)', badges: ['novo'], texto: 'Pesquisa de cerca de 26 mil classes e subclasses de fundos por nome, CNPJ ou código da subclasse, com a cota oficial (todas as casas decimais), patrimônio, captações, resgates, cotistas e rentabilidade no mês, no ano e em 12 meses. Fundos abertos são avaliados na carteira pela cota oficial; fundos fechados e negociados em bolsa, não (a tela explica o motivo).' },
-    { titulo: 'FII: informe mensal', badges: ['novo'], texto: 'Na página do FII: patrimônio, valor patrimonial por cota (VPA), cotistas e rendimentos de até 13 meses. O VPA não é cotação; o P/VP só aparece com um preço de negociação de data compatível.' },
-    { titulo: 'Calculadora de renda fixa', badges: ['novo'], texto: 'Em Projeções: CDB, LCI, LCA, LC, LF, debêntures, CRI e CRA pelo contrato (prefixado, % do CDI, CDI + taxa, IPCA + taxa), com IR, IOF, carência e liquidez. A isenção só entra quando você confirma que está no contrato.' },
-    { titulo: 'Mercados internacionais', badges: ['novo'], texto: 'Petróleo WTI e Brent (EIA), câmbio do Banco Central Europeu, do Fed e do Banco do Canadá ao lado da PTAX, e PIB, inflação, desemprego e dívida de 12 países (Banco Mundial). Cada número com a fonte, a data e o tipo.' },
+  { data: '01/12/2026 · Ajuste no menu', itens: [
+    { titulo: 'Investimentos fora do menu por enquanto', badges: ['melhoria'], texto: 'O módulo Investimentos (que só aparecia para empresas em que ele tinha sido ligado) saiu do sistema enquanto é desenvolvido à parte. Ele volta numa próxima versão. Nada mudou no ERP, no CRM nem nos seus dados.' },
   ] },
-  { data: '26/11/2026 · Investimentos no menu do celular', itens: [
-    { titulo: 'Investimentos aparece no celular', badges: ['corrigido'], texto: 'No celular, o menu lateral e a tela inicial do Painel não mostravam o Investimentos (só o computador mostrava). Agora o Financeiro abre com Financeiro e Investimentos, e a tela inicial ganhou o atalho. Empresas sem o módulo continuam com o menu igual.' },
-  ] },
-  { data: '26/11/2026 · Investimentos com dados reais', itens: [
-    { titulo: 'Juros, inflação e câmbio reais', badges: ['novo'], texto: 'O módulo Investimentos passa a mostrar Selic, CDI, IPCA, IGP-M, dólar (PTAX), euro, desemprego e PIB do Banco Central, as expectativas do Boletim Focus e os juros dos títulos do Tesouro dos EUA. Cada número mostra a fonte e a data de referência.' },
-    { titulo: 'Tesouro Direto com preço real', badges: ['novo'], texto: 'Os títulos do Tesouro Direto têm preço e taxa de compra e venda do Tesouro Transparente, e as carteiras passam a ser avaliadas pelo PU de venda (valor estimado de resgate, bruto: antes de IR, IOF e taxas). Ações e FIIs continuam com preço informado por você: a B3 exige licença paga para cotações.' },
-    { titulo: 'Biblioteca com 953 ativos e notícias oficiais', badges: ['novo'], texto: 'A Biblioteca traz as empresas da CVM e os títulos do Tesouro (dados abertos, licença ODbL). As notícias vêm do Federal Reserve, com o título original e o link para a publicação.' },
-    { titulo: 'Gráficos do TradingView', badges: ['novo'], texto: 'Ações e fundos imobiliários da B3, Ibovespa, IFIX, dólar, euro, ouro, petróleo, Bitcoin, Ethereum e Solana ganham o gráfico gratuito do TradingView (linha, candles, volume, períodos, indicadores e zoom), com a bolsa, o par e o atraso informados. O gráfico roda numa janela isolada e os números dele não entram na sua carteira.' },
-    { titulo: 'Indicadores dos EUA e fundamentos das empresas', badges: ['novo'], texto: 'O Mercado US mostra juros do Fed, inflação, emprego, PIB e outros indicadores (FRED). A tela de cada empresa brasileira mostra receita, lucro, margem, ROE, patrimônio, dívida e caixa dos últimos anos e trimestres, das demonstrações consolidadas da CVM.' },
-    { titulo: 'Google Finance', badges: ['melhoria'], texto: 'Cada ativo tem o botão "Ver cotação e gráfico no Google Finance", que abre a página do Google em outra aba. O sistema não copia nada de lá.' },
-  ] },
-  { data: '26/11/2026 · Investimentos (módulo opcional)', itens: [
+  { data: '26/11/2026 · Correções do portal', itens: [
     { titulo: 'Link do portal: "link novo" não é mais desfeito', badges: ['corrigido'], texto: 'Quando alguém gerava um link novo do portal num aparelho que ainda estava com uma versão antiga do sistema, outra tela aberta podia desfazer a troca. Agora a troca feita de propósito vale, e a proteção contra trocas sem querer continua.' },
     { titulo: 'Link do portal: duas pessoas gerando link novo ao mesmo tempo', badges: ['corrigido'], texto: 'Se duas pessoas pediam um link novo para o mesmo cliente no mesmo instante, uma delas via a mensagem errada de "sem internet" e a troca dela não acontecia. Agora as duas ficam com o mesmo link novo, e as mensagens dizem a causa real quando algo dá errado.' },
-    { titulo: 'Investimentos no menu Financeiro', badges: ['novo'], texto: 'Módulo opcional, desligado por padrão: só aparece quando a equipe da Eagles Labz o liga para a sua empresa. Traz a Biblioteca de ativos, Favoritos, Minha carteira (com o saldo conferido pelo banco a cada lançamento), Projeções e simuladores. Os preços são informados por você (preço manual); não há cotação automática, notícias nem IA ligadas nesta versão.' },
   ] },
   { data: '26/11/2026 · Segurança das chaves de IA', itens: [
     { titulo: 'Chaves de IA só no seu navegador', badges: ['segurança'], texto: 'As chaves dos provedores de IA (OpenAI, Gemini e outros) não ficam mais guardadas no banco da empresa: cada pessoa cadastra a própria chave, que fica só no navegador dela e não vai para o backup. O Diretor continua escolhendo o provedor e o modelo padrão da empresa. Se a sua empresa tinha uma chave salva por uma versão antiga, o sistema a retira do banco quando o Diretor entra e avisa para trocar a chave no site do provedor.' },
@@ -12078,7 +12059,7 @@ async function sisMontarParaEmpresa(tenantId, versao) {
 // =====================================================================
 // ---------- ERP no celular: gaveta + tela inicial + barra de baixo (igual ao CRM) ----------
 // =====================================================================
-const ERP_MOB_ICONES = { painel: 'quadro', 'meu-negocio': 'grafico', cadastros: 'pessoas', vendas: 'carrinho', estoque: 'estoque', financeiro: 'dinheiro', investimentos: 'grafico', crm: 'conversa',
+const ERP_MOB_ICONES = { painel: 'quadro', 'meu-negocio': 'grafico', cadastros: 'pessoas', vendas: 'carrinho', estoque: 'estoque', financeiro: 'dinheiro', crm: 'conversa',
   produtos: 'pacote', 'clientes-fornecedores': 'pessoas', vendedores: 'usuario', funcionarios: 'usuario', 'pedidos-venda': 'documento', 'objetos-postagem': 'enviar', contratos: 'prancheta', 'nfse-externo': 'abrir',
   'estoque-posicao': 'estoque', 'lancamentos-estoque': 'repetir', 'conferencia-estoque': 'aprovado', 'pedido-compras': 'carrinho', 'notas-fiscais-entrada': 'documento', 'fornecedores-atalho': 'pessoas' };
 function planoTemCrm() { return !TENANT_PLANO || TENANT_PLANO !== 'erp'; }
@@ -12087,8 +12068,7 @@ function erpMobItens() {
   // mesmos itens do menu de cima, com os mesmos filtros (plano, perfil e Meu sistema)
   const ok = (i) => itemVisivelNoPlano(i) && (!i.soProdutos || perfilOpVendeProdutos()) && (!i.modulo || [].concat(i.modulo).some((m) => sisModuloAtivo(m)));
   const rot = (c) => { if (c.key === 'pedidos-venda') { const t = sisTermo('pedido', 'Pedido'); return t === 'Pedido' ? c.label : t + 's'; } if (c.key === 'clientes-fornecedores') return sisTermo('cliente', 'Cliente') + 's e Fornecedores'; return c.label; };
-  // v159.1: o celular usa o mesmo menu de cima, inclusive Financeiro ▾ Investimentos quando o módulo está ligado (invNavItem)
-  return NAV_ITEMS.map(invNavItem).filter(ok).map((it) => {
+  return NAV_ITEMS.filter(ok).map((it) => {
     const filhos = (it.children || []).filter(ok).concat(...((it.columns || []).map((col) => col.items.filter(ok))));
     return { key: it.key, label: it.label, href: it.href || '', filhos: filhos.map((c) => ({ key: c.key, label: rot(c), href: c.href, externo: !!c.externo })) };
   }).filter((it) => it.href || it.filhos.length || it.type === 'meu-negocio');
@@ -12153,9 +12133,6 @@ function erpRenderMobile() {
       ['contratos', 'Contratos', 'prancheta', 'contratos.html', 'contratos'], ['financeiro', 'Financeiro', 'dinheiro', 'financeiro.html'], ['tarefas', 'Tarefas', 'tarefas', 'tarefas.html', '', 'crm'],
       ['crm', 'CRM', 'conversa', 'crm.html', '', 'crm'], ['meu-sistema', 'Meu sistema', 'camadas', '#'], ['configuracoes', 'Configurações', 'configuracoes', 'configuracoes.html']]
       .filter(([k, , , , mod, plano]) => (!mod || (sisModuloAtivo(mod) && (!['estoque', 'compras'].includes(mod) || perfilOpVendeProdutos()))) && (!plano || !TENANT_PLANO || TENANT_PLANO === 'ambos' || TENANT_PLANO === plano));
-    // v159.1: atalho do Investimentos logo depois do Financeiro, só quando o módulo está ligado
-    const iFin = atalhos.findIndex((a) => a[0] === 'financeiro');
-    if (iFin >= 0 && typeof invMenuVisivel === 'function' && invMenuVisivel()) atalhos.splice(iFin + 1, 0, ['investimentos', 'Investimentos', 'grafico', 'investimentos.html']);
     home.innerHTML = `<div class="crm-home-ola"><div><h2>Olá${nome ? ', ' + escapeHtml(nome) : ''}</h2><span>${escapeHtml(hoje)}</span></div></div>
       <div class="crm-home-rotulo">Menu</div>
       <div class="crm-home-grade">${atalhos.map(([k, t, i, h]) => k === 'meu-sistema' ? `<button type="button" class="crm-home-tile" onclick="sisAbrirMeuSistema()"><span class="crm-home-ic">${ic(i, 'ic-herda')}</span><span class="crm-home-txt">${t}</span></button>` : `<a class="crm-home-tile" href="${h}"><span class="crm-home-ic">${ic(i, 'ic-herda')}</span><span class="crm-home-txt">${escapeHtml(t)}</span></a>`).join('')}</div>
@@ -14365,20 +14342,6 @@ function itemVisivelNoPlano(item) {
   return item.plano === TENANT_PLANO;
 }
 
-// Investimentos (Etapa 05): o Financeiro vira um grupo com "Investimentos" SÓ quando o Super Admin
-// ligou o módulo para a empresa (tenants/{id}.modulos.investimentos) — ou para o próprio Super Admin.
-// Empresas sem o módulo continuam com o menu exatamente igual.
-function invMenuVisivel() {
-  if (typeof USUARIO_ROLE !== 'undefined' && USUARIO_ROLE === 'SuperAdmin') return true;
-  return !!(TENANT_MODULOS && TENANT_MODULOS.investimentos === true) && typeof nivelUsuario === 'function' && nivelUsuario() !== 'cliente';
-}
-function invNavItem(item) {
-  if (item.key !== 'financeiro' || !invMenuVisivel()) return item;
-  return Object.assign({}, item, { href: undefined, children: [
-    { key: 'financeiro', href: 'financeiro.html', label: 'Financeiro' },
-    { key: 'investimentos', href: 'investimentos.html', label: 'Investimentos' },
-  ] });
-}
 function renderTopbar(activeKey) {
   const nav = document.getElementById('topbar-nav');
   if (!nav) return;
@@ -14387,7 +14350,7 @@ function renderTopbar(activeKey) {
   let html = '';
   const soProd = (i) => (!i.soProdutos || typeof perfilOpVendeProdutos !== 'function' || perfilOpVendeProdutos()) && (!i.modulo || typeof sisModuloAtivo !== 'function' || [].concat(i.modulo).some((m) => sisModuloAtivo(m)));
   const rotulo = (c) => { if (typeof sisTermo !== 'function') return c.label; if (c.key === 'pedidos-venda') { const t = sisTermo('pedido', 'Pedido'); return t === 'Pedido' ? c.label : t + 's'; } if (c.key === 'clientes-fornecedores') return sisTermo('cliente', 'Cliente') + 's e Fornecedores'; return c.label; };
-  NAV_ITEMS.map(invNavItem).filter(itemVisivelNoPlano).filter(soProd).forEach((item) => {
+  NAV_ITEMS.filter(itemVisivelNoPlano).filter(soProd).forEach((item) => {
     if (item.type === 'meu-negocio') {
       html += `<div class="topbar-item">
         <button type="button" class="topbar-menu-btn" onclick="toggleDropdown('menu-meu-negocio')">${item.label} <span class="chevron">▾</span></button>

@@ -743,9 +743,14 @@ function initFirebase() {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     firestoreDb = firebase.firestore();
 
-    firestoreDb.enablePersistence({ synchronizeTabs: true }).catch((err) => {
-      console.warn('Persistência offline não ativada:', err.code || err);
-    });
+    // v165: no iPad (Safari), a cópia offline do Firebase às vezes trava a página seguinte ("Carregando..." sem fim).
+    // Se a página já travou neste aparelho, ele passa a abrir sem a cópia offline (só a internet; tudo funciona igual).
+    if (!semCacheLocalNoAparelho()) {
+      firestoreDb.enablePersistence({ synchronizeTabs: true }).catch((err) => {
+        console.warn('Persistência offline não ativada:', err.code || err);
+      });
+    }
+    ligarLiberacaoAoSair();
 
     FIREBASE_PRONTO = true;
     return true;
@@ -1256,6 +1261,7 @@ function protegerPagina(callback) {
     try { if (typeof sisIniciar === 'function') sisIniciar(); } catch (e) { console.error(e); }
     return;
   }
+  vigiarCarregando(15000);
   firebase.auth().onAuthStateChanged((user) => {
     if (!user) { const pg = (location.pathname.split('/').pop() || '').toLowerCase(); window.location.href = 'login.html' + (/^[a-z0-9-]+\.html$/.test(pg) && pg !== 'index.html' ? '?voltar=' + pg : ''); return; }
     if (user) {
@@ -1345,6 +1351,9 @@ async function resolverTenantDoUsuario(user) {
     return true;
   } catch (err) {
     console.error("Erro ao resolver tenant:", err);
+    // v165: internet fraca ou a cópia offline presa ("client is offline", "unavailable"...) NÃO desloga mais
+    // (antes: saía da conta → login → entrava → saía de novo, em ciclo). Tenta de novo / mostra o aviso.
+    if (!err || err.code !== 'permission-denied') { carregandoTravou(); return false; }
     avisar('Não foi possível carregar os dados da sua conta. Tente entrar novamente.');
     await firebase.auth().signOut();
     window.location.href = 'login.html';
@@ -1447,6 +1456,62 @@ function aplicarGatingPorRole() {
 function esconderCarregandoAuth() {
   const el = document.getElementById('auth-loading');
   if (el) el.style.display = 'none';
+  if (CARREGANDO_VIGIA) { clearTimeout(CARREGANDO_VIGIA); CARREGANDO_VIGIA = null; }
+  try { sessionStorage.removeItem('eagles_recarregou_travada'); } catch (e) {}
+}
+
+// ---------- v165: página que fica em "Carregando..." (visto no iPad) ----------
+// 1) Ao sair da página, o Firebase solta a cópia offline (no Safari, a página que fica guardada na memória
+//    segurava essa cópia e a página seguinte esperava para sempre). Se o Safari devolver uma página guardada,
+//    ela é recarregada.
+// 2) Se o "Carregando..." passar de 12 s: recarrega UMA vez sem a cópia offline (fica marcado no aparelho);
+//    se mesmo assim não abrir, mostra o aviso com "Tentar de novo" e "Entrar de novo" (nunca gira para sempre).
+const SEM_CACHE_LOCAL_KEY = 'eagles_sem_cache_local_v1';
+let CARREGANDO_VIGIA = null;
+let LIBERACAO_LIGADA = false;
+function semCacheLocalNoAparelho() { try { return localStorage.getItem(SEM_CACHE_LOCAL_KEY) === '1'; } catch (e) { return false; } }
+function ligarLiberacaoAoSair() {
+  if (LIBERACAO_LIGADA) return;
+  LIBERACAO_LIGADA = true;
+  window.addEventListener('pagehide', () => { try { if (firestoreDb && typeof firestoreDb.terminate === 'function') firestoreDb.terminate(); } catch (e) {} });
+  window.addEventListener('pageshow', (ev) => { if (ev.persisted) location.reload(); });
+}
+function vigiarCarregando(ms) {
+  const el = document.getElementById('auth-loading');
+  if (!el || CARREGANDO_VIGIA) return;
+  CARREGANDO_VIGIA = setTimeout(() => {
+    CARREGANDO_VIGIA = null;
+    if (el.style.display === 'none') return;
+    carregandoTravou();
+  }, ms || 15000);
+}
+// recarrega UMA vez sem a cópia offline; na 2ª vez mostra o aviso com os botões
+function carregandoTravou() {
+  const el = document.getElementById('auth-loading');
+  if (CARREGANDO_VIGIA) { clearTimeout(CARREGANDO_VIGIA); CARREGANDO_VIGIA = null; }
+  if (!el) { avisar('Não foi possível carregar os dados agora. Confira a internet e recarregue a página.'); return; }
+  {
+    el.style.display = '';
+    let jaTentou = false;
+    try { jaTentou = sessionStorage.getItem('eagles_recarregou_travada') === '1'; } catch (e) {}
+    if (!jaTentou) {
+      try { sessionStorage.setItem('eagles_recarregou_travada', '1'); localStorage.setItem(SEM_CACHE_LOCAL_KEY, '1'); } catch (e) {}
+      location.reload();
+      return;
+    }
+    const txt = el.querySelector('.auth-loading-text');
+    if (txt && !el.querySelector('.auth-travada')) {
+      txt.textContent = 'Está demorando mais que o normal.';
+      txt.insertAdjacentHTML('afterend', `<div class="auth-travada"><p>Confira a internet e tente de novo. Se continuar, saia e entre de novo.</p>
+        <button type="button" class="btn btn-primary" onclick="try{sessionStorage.removeItem('eagles_recarregou_travada')}catch(e){}; location.reload()">Tentar de novo</button>
+        <button type="button" class="btn" onclick="authSairEEntrar()">Entrar de novo</button></div>`);
+    }
+  }
+}
+async function authSairEEntrar() {
+  try { await firebase.auth().signOut(); } catch (e) {}
+  try { sessionStorage.removeItem('eagles_recarregou_travada'); } catch (e) {}
+  location.href = 'login.html';
 }
 
 function exibirUsuarioLogado(user) {
@@ -1496,7 +1561,7 @@ async function loginConferirBloqueio(user) {
 function logoutLimparAparelho() {
   try {
     // fica só o que é preferência do aparelho (tema, aparência, avisos); dados da empresa saem
-    const manter = /^(eagles_tema|eagles_aparencia_|eagles_prefs_|eagles_login_falhas::|eagles_sis_teste_off)/;
+    const manter = /^(eagles_tema|eagles_aparencia_|eagles_prefs_|eagles_login_falhas::|eagles_sis_teste_off|eagles_sem_cache_local)/; // v165: o aparelho que travou continua sem a cópia offline
     Object.keys(localStorage).forEach((k) => {
       if (manter.test(k)) return;
       if (k.includes('::') || /^eagles_/.test(k)) localStorage.removeItem(k);
@@ -6815,6 +6880,9 @@ function selecionarFaviconConfig(input) {
 // nesse sistema — nao é texto generico, cada entrada aqui aconteceu.
 
 const CFG_CHANGELOG = [
+  { data: '21/12/2026 · iPad e telas que não abriam', itens: [
+    { titulo: 'Fim do "Carregando..." sem fim', badges: ['correção'], texto: 'Em alguns aparelhos (visto no iPad), a primeira tela abria e as outras ficavam em "Carregando..." para sempre. Agora o sistema solta a cópia offline ao trocar de página e, se uma tela demorar mais de 15 segundos, recarrega sozinho uma vez. Se ainda assim não abrir, aparece um aviso com "Tentar de novo" e "Entrar de novo".' },
+  ] },
   { data: '01/12/2026 · Ajustes na escala', itens: [
     { titulo: 'Atalho "Escala" no menu Cadastros', badges: ['novo'], texto: 'Cadastros ▾ Escala abre direto a escala do cliente (escolha o cliente na própria tela).' },
     { titulo: 'Plantão longo em todos os dias que cobre', badges: ['melhoria'], texto: 'Um plantão de 48 horas (por exemplo, 48x48 no personalizado) agora aparece em cada dia que ele cobre: começou no dia 1, aparece nos dias 1 e 2. Vale para o calendário, o PDF e a mensagem do WhatsApp. Dá para tirar ou trocar só um desses dias.' },

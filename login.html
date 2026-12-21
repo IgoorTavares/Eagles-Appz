@@ -129,6 +129,14 @@
 <script src="script.js"></script>
 <script>
 let LOGIN_EM_ANDAMENTO = false;
+function loginIdaEVoltaDemais() {
+  if (!new URLSearchParams(location.search).get('voltar')) return false;
+  try {
+    const agora = Date.now(), lista = JSON.parse(sessionStorage.getItem('eagles_login_voltas') || '[]').filter((x) => agora - x < 30000);
+    lista.push(agora); sessionStorage.setItem('eagles_login_voltas', JSON.stringify(lista));
+    return lista.length > 3;
+  } catch (e) { return false; }
+}
 function loginDestino() { const v = String(new URLSearchParams(location.search).get('voltar') || '').toLowerCase(); return /^[a-z0-9-]+\.html$/.test(v) && v !== 'login.html' ? v : 'index.html'; }
 initFirebase();
 
@@ -136,6 +144,8 @@ if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length) {
   firebase.auth().onAuthStateChanged(async (user) => {
     if (!user || LOGIN_EM_ANDAMENTO) return;
     if (await loginConferirBloqueio(user)) { const e = document.getElementById('login-erro'); e.textContent = LOGIN_MSG_BLOQUEIO; e.style.display = ''; return; }
+    // v165: se a página pedida devolveu para o login várias vezes seguidas, para de ir e voltar
+    if (loginIdaEVoltaDemais()) { const e = document.getElementById('login-erro'); e.innerHTML = 'Não foi possível abrir a página pedida. <a href="index.html">Abrir o Painel</a> ou saia e entre de novo.'; e.style.display = ''; return; }
     window.location.href = loginDestino();
   });
 }

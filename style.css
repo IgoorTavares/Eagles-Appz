@@ -7004,3 +7004,6 @@ body:has(main.pg-est) #modal-srv td[style*="color:var(--success)"], body:has(mai
 .escc-dia-btn:hover .escc-editar, .escc-dia-btn:focus-visible .escc-editar { display: inline-flex; }
 .escc-dia-btn:hover .escc-qtd, .escc-dia-btn:focus-visible .escc-qtd { display: none; }
 @media (hover: none) { .escc-editar { display: inline-flex; margin-left: 6px; } }
+/* v165: aviso quando a página demora a abrir (em vez de "Carregando..." sem fim) */
+.auth-travada { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 14px; max-width: 320px; text-align: center; padding: 0 16px; }
+.auth-travada p { margin: 0; color: var(--text-soft); font-size: 14px; }
